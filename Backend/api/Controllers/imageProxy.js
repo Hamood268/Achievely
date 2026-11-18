@@ -67,7 +67,7 @@ function isAllowedHost(host) {
     host === "cdn2.steamgriddb.com" ||
     host === "steamgriddb.com" ||
     host === "images.igdb.com" ||
-    host.endsWith(".steamstatic.com")          // cdn.*, shared.*.steamstatic.com (banners, library art…)
+    host.endsWith(".steamstatic.com")
   );
 }
 
