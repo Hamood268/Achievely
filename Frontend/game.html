@@ -83,8 +83,8 @@
   <!-- Image CDN — warms the connection ahead of the game-data fetch so
        the hero cover / screenshots (often the LCP element) don't pay
        DNS+TLS setup cost on top of the request itself -->
-  <link rel="preconnect" href="https://media.rawg.io" crossorigin />
-  <link rel="dns-prefetch" href="https://media.rawg.io" />
+  <link rel="preconnect" href="https://images.igdb.com" crossorigin />
+  <link rel="dns-prefetch" href="https://images.igdb.com" />
 
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -122,6 +122,9 @@
 
     <!-- SCREENSHOTS -->
     <div id="screenshots-wrap"></div>
+
+    <!-- TRAILERS -->
+    <div id="videos-wrap"></div>
 
     <!-- DLCs -->
     <div id="dlc-wrap"></div>
@@ -289,6 +292,9 @@
         <!-- Skeletons shown initially -->
       </div>
     </section>
+
+    <!-- SIMILAR GAMES -->
+    <div id="similar-wrap"></div>
 
   </main>
 

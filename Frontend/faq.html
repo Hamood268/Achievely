@@ -110,7 +110,7 @@
           <div class="faq-answer" hidden>
             <p>Achievely is a Steam achievement explorer that lets you search any game and instantly see its full achievement list — including global completion rates, hidden achievements, and rarity tiers.</p>
             <p>If you connect your Steam account, Achievely layers your personal unlock history on top: you'll see which achievements you've already earned, your overall completion percentage per game, and a snapshot of your entire library sorted by progress.</p>
-            <p>Data is sourced from the RAWG video game database for game metadata and directly from the Steam Web API for achievement and profile information.</p>
+            <p>Data is sourced from IGDB (the Internet Game Database) for game metadata and directly from the Steam Web API for achievement and profile information.</p>
           </div>
         </div>
 
@@ -141,7 +141,7 @@
             <svg class="faq-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
           <div class="faq-answer" hidden>
-            <p>Achievely has metadata for tens of thousands of games across all platforms via RAWG. However, <strong>achievement data is only available for Steam games</strong> — since Steam is the only platform that exposes global achievement statistics through a public API.</p>
+            <p>Achievely has metadata for tens of thousands of games across all platforms via IGDB. However, <strong>achievement data is only available for Steam games</strong> — since Steam is the only platform that exposes global achievement statistics through a public API.</p>
             <p>If you open a game that exists in our library but isn't on Steam, you'll see a clear notice on the achievements section explaining this.</p>
           </div>
         </div>
@@ -153,7 +153,7 @@
           </button>
           <div class="faq-answer" hidden>
             <p>Yes — Achievely's API is public and fully documented at <a href="/docs">/docs</a>, covering every endpoint across Profiles and Games: parameters, status codes, and example responses.</p>
-            <p>No API key is required from the client. Every lookup runs off a SteamID, a RAWG game id, or a Steam app id, and responses are cached server-side so repeat calls stay fast.</p>
+            <p>No API key is required from the client. Every lookup runs off a SteamID, an IGDB game id, or a Steam app id, and responses are cached server-side so repeat calls stay fast.</p>
           </div>
         </div>
       </section>
@@ -319,7 +319,7 @@
             <p>The only external services involved are:</p>
             <ul>
               <li><strong>Steam Web API</strong> — for achievement and profile data</li>
-              <li><strong>RAWG API</strong> — for game metadata and covers</li>
+              <li><strong>IGDB API</strong> — for game metadata, covers and screenshots</li>
               <li><strong>Google Fonts</strong> — for typography (standard CDN request)</li>
             </ul>
           </div>
@@ -371,8 +371,8 @@
             <svg class="faq-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
           <div class="faq-answer" hidden>
-            <p>The game library is sourced from RAWG, which covers the vast majority of released games. If a game is missing it's usually because it's very new, very niche, or not yet indexed by RAWG.</p>
-            <p>You can submit missing games directly to <a href="https://rawg.io" target="_blank" rel="noopener noreferrer">RAWG.io</a> — once added there it will appear in Achievely automatically.</p>
+            <p>The game library is sourced from IGDB, which covers the vast majority of released games. If a game is missing it's usually because it's very new, very niche, or not yet indexed by IGDB.</p>
+            <p>You can submit missing games directly to <a href="https://www.igdb.com" target="_blank" rel="noopener noreferrer">IGDB.com</a> — once added there it will appear in Achievely automatically.</p>
           </div>
         </div>
 
@@ -404,8 +404,8 @@
             <svg class="faq-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
           <div class="faq-answer" hidden>
-            <p>Game covers are served from Steam's and RAWG's CDNs. Occasional loading failures are usually caused by a slow connection or CDN hiccup — a page refresh fixes it in most cases.</p>
-            <p>If images are consistently missing, check that your browser or network isn't blocking requests to <code>*.steamstatic.com</code> or <code>media.rawg.io</code> (some ad-blockers do this).</p>
+            <p>Game covers are served from Steam's and IGDB's CDNs. Occasional loading failures are usually caused by a slow connection or CDN hiccup — a page refresh fixes it in most cases.</p>
+            <p>If images are consistently missing, check that your browser or network isn't blocking requests to <code>*.steamstatic.com</code> or <code>images.igdb.com</code> (some ad-blockers do this).</p>
           </div>
         </div>
       </section>

@@ -21,6 +21,11 @@ const CAL_PLATFORM_ICONS = {
   steam:       calSiIcon('steam'),
 };
 
+/* Popularity score — same formula the API uses to pick the top releases per
+   day (IGDB follows + rating count). Used so the most anticipated game is
+   always the hero cover of a day cell and the first card in the day modal. */
+const calPop = (g) => (g.hypes || 0) + (g.ratingCount || 0) * 2;
+
 /* ── Month names ── */
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -82,10 +87,10 @@ async function loadMonth(month, year) {
   renderSkeletonGrid(month, year);
 
   try {
-    const data = await apiFetch('/upcoming', { month, year });
+    const data = await apiFetchV2('/calendar', { month, year });
     if (token !== requestToken) return; // a newer request has since started
 
-    const gamesByDay = groupGamesByDay(data.games || [], month, year);
+    const gamesByDay = groupGamesByDay(GameData.list(data), month, year);
     renderGrid(month, year, gamesByDay);
   } catch (err) {
     if (token !== requestToken) return;
@@ -96,9 +101,9 @@ async function loadMonth(month, year) {
 
 /* ── Group games by day-of-month using their release date ──
    NOTE: we deliberately do NOT re-validate the game's year/month against
-   the requested month here. RAWG's `dates` filter isn't always exact —
-   it can return a game whose release date sits just outside the strict
-   range. Re-validating and discarding those silently drops games that
+   the requested month here. The API's date range isn't guaranteed to be
+   exact — it can return a game whose release date sits just outside the
+   strict range. Re-validating and discarding those silently drops games that
    are legitimately present in the response, so instead we trust the
    day-of-month straight from the "YYYY-MM-DD" string and just clamp it
    into a valid slot for the month being rendered. ── */
@@ -114,12 +119,14 @@ function groupGamesByDay(games, month, year) {
     let day = parseInt(parts[2], 10);
     if (!Number.isInteger(day)) return;
 
-    // Clamp instead of dropping, in case RAWG's date sits just outside this month
+    // Clamp instead of dropping, in case the date sits just outside this month
     day = Math.min(Math.max(day, 1), daysInMonth);
 
     if (!map[day]) map[day] = [];
     map[day].push(game);
   });
+
+  Object.values(map).forEach((list) => list.sort((a, b) => calPop(b) - calPop(a)));
 
   return map;
 }
@@ -302,21 +309,15 @@ function buildCalCoverFallback() {
   return wrap;
 }
 
-function buildGameHref(rawgId, slug) {
-  const params = new URLSearchParams();
-  if (slug) params.set('name', String(slug));
-  else if (rawgId != null) params.set('name', String(rawgId));
-  return `game.html?${params}`;
-}
-
 function formatFullDate(dateStr) {
   if (!dateStr) return '';
   const d = new Date(dateStr + 'T00:00:00Z');
   return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 }
 
-/* Maps RAWG's broad "parent platform" names (PC, PlayStation, Xbox, Nintendo...)
-   down to the small icon set already defined in shared.js, deduped, capped at 4. */
+/* Maps platform names (IGDB's "PC (Microsoft Windows)", "PlayStation 5",
+   "Xbox Series X|S", "Nintendo Switch 2", "Mac"...) down to the small icon
+   set above, deduped, capped at 4. */
 function getPlatformIconKeys(platforms) {
   if (!platforms || !platforms.length) return [];
   const keys = [];
@@ -374,7 +375,6 @@ function getPlatformIconKeys(platforms) {
   }
 
   function buildDayCardBookmarkButton(game) {
-    const rawgId = game.rawgId;
     const btn = el('button', {
       type: 'button',
       className: 'bookmark-btn day-card__bookmark-btn',
@@ -385,7 +385,7 @@ function getPlatformIconKeys(platforms) {
     const iconFilled = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>';
 
     function refresh() {
-      const bookmarked = !!(window.Bookmarks && window.Bookmarks.isBookmarked(rawgId));
+      const bookmarked = !!(window.Bookmarks && window.Bookmarks.isBookmarked(game));
       btn.innerHTML = bookmarked ? iconFilled : iconOutline;
       btn.classList.toggle('bookmarked', bookmarked);
       btn.setAttribute('aria-label', bookmarked ? 'Remove bookmark' : 'Bookmark this game');
@@ -397,7 +397,8 @@ function getPlatformIconKeys(platforms) {
       e.stopPropagation();
       if (!window.Bookmarks) return;
       window.Bookmarks.toggle({
-        rawgId,
+        id: game.id,
+        steamAppId: game.steamAppId,
         name: game.name || '',
         slug: game.slug || '',
         cover: game.cover || '',
@@ -417,7 +418,7 @@ function getPlatformIconKeys(platforms) {
   function buildDayCard(game) {
     const card = el('a', {
       className: 'day-card',
-      href: buildGameHref(game.rawgId, game.slug),
+      href: GameData.href({ igdbId: game.igdbId, steamAppId: game.steamAppId, slug: game.slug, name: game.name }),
       'aria-label': `${game.name || 'Game'} — ${formatFullDate(game.released)}`,
       role: 'listitem',
     });
@@ -439,6 +440,13 @@ function getPlatformIconKeys(platforms) {
     const info = el('div', { className: 'day-card__info' });
     info.appendChild(el('div', { className: 'day-card__name', textContent: game.name || 'Unknown Game' }));
     info.appendChild(el('div', { className: 'day-card__date', textContent: formatFullDate(game.released) }));
+    if (game.hypes > 0) {
+      info.appendChild(el('div', {
+        className: 'day-card__hype',
+        title: `${game.hypes} people are following this game on IGDB`,
+        textContent: `${game.hypes.toLocaleString('en-US')} following`,
+      }));
+    }
 
     const iconKeys = getPlatformIconKeys(game.platforms);
     if (iconKeys.length) {
@@ -460,13 +468,13 @@ function getPlatformIconKeys(platforms) {
     if (!modal) build();
 
     document.getElementById('day-modal-title').textContent = `${MONTH_NAMES[month - 1]} ${day}, ${year}`;
-    document.getElementById('day-modal-count').textContent = `${games.length} release${games.length === 1 ? '' : 's'}`;
+    document.getElementById('day-modal-count').textContent = `${games.length} notable release${games.length === 1 ? '' : 's'}`;
 
     const grid = document.getElementById('day-modal-grid');
     grid.innerHTML = '';
     games
       .slice()
-      .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+      .sort((a, b) => calPop(b) - calPop(a) || (a.name || '').localeCompare(b.name || ''))
       .forEach((game) => grid.appendChild(buildDayCard(game)));
 
     lastFocused = document.activeElement;

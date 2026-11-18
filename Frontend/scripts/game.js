@@ -89,6 +89,21 @@ const StoreIconSVGs = {
   'Rockstar Games':       siIcon('rockstargames'),
 };
 
+/* IGDB platform names ("PC (Microsoft Windows)", "Xbox Series X|S", "Nintendo
+   Switch 2", "Mac", ...) rarely match the exact keys above, so fall back to
+   a keyword match before giving up and showing the generic icon. */
+function platformIconFor(name) {
+  const n = String(name || '').toLowerCase();
+  if (n.includes('playstation'))                              return PlatformIconSVGs['PlayStation'];
+  if (n.includes('xbox'))                                     return XBOX_ICON;
+  if (n.includes('nintendo') || n.includes('switch') || /\bwii\b/.test(n)) return PlatformIconSVGs['Nintendo Switch'];
+  if (n.includes('windows') || n === 'pc')                    return PlatformIconSVGs['PC'];
+  if (n === 'mac' || n.includes('macos') || /\bios\b/.test(n) || n.includes('visionos')) return PlatformIconSVGs['iOS'];
+  if (n.includes('android'))                                  return PlatformIconSVGs['Android'];
+  if (n.includes('linux'))                                    return PlatformIconSVGs['Linux'];
+  return null;
+}
+
 const GENERIC_ICON_CLASS  = 'pill-icon--generic';
 const PlatformIconClasses = PlatformIconSVGs;
 const StoreIconClasses    = StoreIconSVGs;
@@ -135,9 +150,7 @@ function renderGameSearchBar() {
 
   const goToGame = (game) => {
     closeDropdown();
-    const slug = game.slug || (game.name || '').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/(^-|-$)/g,'');
-    const params = new URLSearchParams({ name: slug });
-    location.href = `game.html?${params}`;
+    location.href = GameData.href(game);
   };
 
   const renderDropdown = (games) => {
@@ -151,7 +164,7 @@ function renderGameSearchBar() {
       item.addEventListener('mouseenter', () => { dropdownIdx = i; highlightItem(); });
       item.addEventListener('click', () => goToGame(game));
 
-      const coverSrc = game.background_image || game.cover || '';
+      const coverSrc = game.coverSmall || game.cover || game.background_image || '';
       const img = document.createElement('img');
       img.style.cssText = 'width:48px;height:28px;border-radius:4px;object-fit:cover;flex-shrink:0;background:var(--bg-surface);';
       img.alt = '';
@@ -177,8 +190,8 @@ function renderGameSearchBar() {
   // Debounce + abort + cache live in scripts/search-controller.js
   const search = createSearchController({
     fetcher: async (q, signal) => {
-      const data = await apiFetch('/search', { q }, { signal });
-      return Array.isArray(data) ? data : (data.results || data.games || []);
+      const data = await apiFetchV2('/search', { q }, { signal });
+      return GameData.list(data);
     },
     onResults: (games) => renderDropdown(games),
     onClear:   closeDropdown,
@@ -226,19 +239,6 @@ function fmtDate(str) {
   return str;
 }
 
-/* RAWG's media CDN (media.rawg.io) supports on-the-fly resizing by
-   inserting a /resize/<width>/-/ segment right after /media/. We use this
-   for the screenshot grid, which otherwise ships full 1920×1072 originals
-   to display them at ~240×135 — a large, avoidable download. Any URL that
-   isn't on that host (Steam CDN, etc.) passes through unchanged, since
-   those hosts don't expose an equivalent resize path from the client. */
-function rawgResize(url, width) {
-  if (!url || typeof url !== 'string') return url;
-  if (!/(^|\.)media\.rawg\.io\//.test(url) && url.indexOf('media.rawg.io/') === -1) return url;
-  if (url.indexOf('/media/resize/') !== -1) return url; // already resized
-  return url.replace('/media/', `/media/resize/${width}/-/`);
-}
-
 /* ── Init ── */
 document.addEventListener('DOMContentLoaded', () => {
   renderNavbar('game');
@@ -249,77 +249,115 @@ document.addEventListener('DOMContentLoaded', () => {
 
 /* ============================================================
    MAIN INIT — parse URL, kick off fetch sequence
-   ============================================================ */
-async function initGame() {
-  const params = new URLSearchParams(location.search);
-  // Use 'name' (slug) as the primary identifier — human-readable URLs
-  // Also accept legacy 'id' param for backwards compatibility
-  const slug   = params.get('name');
-  const rawgId = params.get('id');
-  const identifier = slug || rawgId;
 
-  if (!identifier) {
+   URL forms:
+     game.html?igdb=<IGDB id>&name=<slug>   canonical  -> v2 /games/:id
+     game.html?steam=<appid>&name=<slug>    Steam-library links -> v2 /steam/:appid
+     game.html?name=<slug>                  old links / old bookmarks -> resolved via /search
+   The old ?id= param was a RAWG id; v2 can't use it, so it is ignored.
+   ============================================================ */
+const isNumeric = (v) => /^\d+$/.test(v || '');
+
+async function resolveBySlug(slug) {
+  const results = GameData.list(await apiFetchV2('/search', { q: slug.replace(/-/g, ' ').trim() }, { timeout: 30000 }));
+  if (!results.length) throw Object.assign(new Error('Game not found.'), { status: 404 });
+  return results.find(g => g.slug === slug)
+      || results.find(g => GameData.slugify(g.name) === slug)
+      || results[0];
+}
+
+async function loadGameDetail({ igdbId, steamAppId, slug }) {
+  let raw = null;
+  if (igdbId) {
+    raw = await apiFetchV2(`/games/${encodeURIComponent(igdbId)}`, {}, { timeout: 30000 });
+  } else {
+    if (steamAppId) {
+      try {
+        raw = await apiFetchV2(`/steam/${encodeURIComponent(steamAppId)}`, {}, { timeout: 30000 });
+      } catch (err) {
+        // Not in IGDB under that app id — fall back to the name if we have one
+        if (err.status !== 404 || !slug) throw err;
+      }
+    }
+    if (!raw) {
+      const hit = await resolveBySlug(slug);
+      raw = await apiFetchV2(`/games/${encodeURIComponent(hit.id)}`, {}, { timeout: 30000 });
+    }
+  }
+  const game = GameData.detail(raw);
+  if (!game || !game.name) throw Object.assign(new Error('Game not found.'), { status: 404 });
+  // Opened by Steam app id and the API answered -> that id is this game's Steam id
+  if (steamAppId && game.steamAppId == null) game.steamAppId = Number(steamAppId);
+  return game;
+}
+
+// Rewrites the address bar to the canonical form so reloads skip the search step
+function canonicalizeUrl(game) {
+  try {
+    const query = GameData.href({ igdbId: game.id, steamAppId: game.steamAppId, slug: game.slug, name: game.name }).split('?')[1];
+    history.replaceState(null, '', `${location.pathname}?${query}`);
+  } catch (_) { /* history unavailable — harmless */ }
+}
+
+async function initGame() {
+  const params     = new URLSearchParams(location.search);
+  const igdbId     = isNumeric(params.get('igdb'))  ? params.get('igdb')  : null;
+  const steamAppId = isNumeric(params.get('steam')) ? params.get('steam') : null;
+  const slug       = (params.get('name') || '').trim() || null;
+
+  if (!igdbId && !steamAppId && !slug) {
     showPageError('No game specified. Please go back and select a game.');
     return;
   }
 
   // Show skeleton while loading — a cached cover (from a previous visit to
   // this same game) paints immediately, ahead of the game-data fetch
-  const cachedCover = getCachedCover(identifier);
+  const coverKey = igdbId ? `igdb:${igdbId}` : steamAppId ? `steam:${steamAppId}` : `name:${slug}`;
+  const cachedCover = getCachedCover(coverKey);
   if (!showFastHeroCover(cachedCover)) showHeroSkeleton();
   showAchievementSkeletons(12);
 
   try {
-    // ── Step 1: game metadata (30s timeout for game page) ──
-    const gameRaw = await apiFetch(`/games/${encodeURIComponent(identifier)}`, {}, { timeout: 30000 });
-    if (!gameRaw) throw new Error('Game not found.');
-    // API response shape: { code, status, games: { rawgId, name, slug, ... } }
-    gameData = gameRaw.games || gameRaw.game || gameRaw.data || gameRaw;
-    if (!gameData || (!gameData.name && !gameData.slug)) throw new Error('Game not found.');
+    // ── Step 1: game metadata (v2 / IGDB) ──
+    gameData = await loadGameDetail({ igdbId, steamAppId, slug });
 
-    cacheCover(gameData, identifier);
+    cacheCover(gameData);
+    canonicalizeUrl(gameData);
     renderHero(gameData);
     renderGameSearchBar();
     renderMeta(gameData);
     renderDescription(gameData);
-
-    // Screenshots: prefer API response field; fall back to sessionStorage from card click
-    const screenshotKey = `game_screenshots_${gameData.rawgId || identifier}`;
-    let screenshots = [];
-    if (Array.isArray(gameData.screenshots) && gameData.screenshots.length) {
-      screenshots = gameData.screenshots;
-    } else {
-      try {
-        const stored = sessionStorage.getItem(screenshotKey);
-        if (stored) screenshots = JSON.parse(stored);
-      } catch (_) { /* parse error or storage unavailable — stay empty */ }
-    }
-    renderScreenshots(screenshots);
-    renderDLCs(gameData);
+    renderScreenshots(gameData.screenshots);
+    renderVideos(gameData);
+    renderSimilar(gameData);
     renderPrice(gameData);
     renderDemo(gameData);
 
-    // ── Step 2: achievements (single endpoint, includes personal progress) ──
-    const steamId  = SteamID.get();
-    const gameId   = gameData.slug || gameData.rawgId || identifier;
+    // DLCs load in the background (own v2 endpoint) — never blocks achievements
+    initDLCs(gameData);
+
+    // ── Step 2: achievements (v1, keyed by Steam app id) ──
+    // No Steam app id = not on Steam = no achievement data to look up.
+    const steamId   = SteamID.get();
     const achParams = steamId ? `?steamId=${encodeURIComponent(steamId)}` : '';
     let achieveRaw  = null;
-    let notOnSteam  = false;
-    try {
-      achieveRaw = await apiFetch(`/games/${encodeURIComponent(gameId)}/achievements${achParams}`);
-    } catch (err) {
-      // 404 = game not on Steam — no achievement data exists at all, don't error the whole page
-      if (err.message && (err.message.includes('404') || err.message.toLowerCase().includes('not available') || err.message.toLowerCase().includes('not found'))) {
-        notOnSteam = true;
-        allAchievements = [];
-      } else {
-        throw err;
+    let notOnSteam  = !gameData.steamAppId;
+    if (!notOnSteam) {
+      try {
+        achieveRaw = await apiFetch(`/games/steam/${encodeURIComponent(gameData.steamAppId)}/achievements${achParams}`);
+      } catch (err) {
+        // 404 = Steam app has no achievement data — don't error the whole page
+        if (err.status === 404 || (err.message && (err.message.includes('404') || err.message.toLowerCase().includes('not available') || err.message.toLowerCase().includes('not found')))) {
+          notOnSteam = true;
+          allAchievements = [];
+        } else {
+          throw err;
+        }
       }
     }
     if (achieveRaw !== null) allAchievements = normalizeAchievements(achieveRaw);
 
     // completed: true/false/null is embedded per achievement in the response.
-    // No separate merge step needed.
     // A game with zero achievements is just as much a dead end as one
     // that isn't on Steam at all — hide the whole section (header, filter
     // tabs, sort, search) rather than show empty controls with nothing to control.
@@ -331,8 +369,9 @@ async function initGame() {
     }
 
   } catch (err) {
-    Toast.error(`Couldn't load game. ${err.message}`);
-    showPageError(err.message);
+    const message = err.status === 404 ? 'Game not found.' : err.message;
+    Toast.error(`Couldn't load game. ${message}`);
+    showPageError(message);
   }
 }
 
@@ -373,17 +412,18 @@ function showHeroSkeleton() {
    the LCP image before the game-data fetch even resolves — the API
    round-trip is the one thing that truly blocks discovering this image on
    a cold first visit, since it isn't in the static HTML. */
-function getCachedCover(identifier) {
-  try { return sessionStorage.getItem(`game_cover_${identifier}`) || ''; }
+function getCachedCover(key) {
+  try { return sessionStorage.getItem(`game_cover_${key}`) || ''; }
   catch (_) { return ''; }
 }
 
-function cacheCover(game, identifier) {
+// Keys match the three ways the page can be opened: igdb:<id>, steam:<appid>, name:<slug>
+function cacheCover(game) {
   if (!game || !game.cover) return;
   try {
-    sessionStorage.setItem(`game_cover_${identifier}`, game.cover);
-    if (game.slug)   sessionStorage.setItem(`game_cover_${game.slug}`, game.cover);
-    if (game.rawgId) sessionStorage.setItem(`game_cover_${game.rawgId}`, game.cover);
+    if (game.id != null)         sessionStorage.setItem(`game_cover_igdb:${game.id}`, game.cover);
+    if (game.steamAppId != null) sessionStorage.setItem(`game_cover_steam:${game.steamAppId}`, game.cover);
+    if (game.slug)               sessionStorage.setItem(`game_cover_name:${game.slug}`, game.cover);
   } catch (_) { /* storage unavailable — skip caching */ }
 }
 
@@ -442,6 +482,16 @@ function showFastHeroCover(coverSrc) {
   return true;
 }
 
+/* Wide hero image: SteamGridDB banner if the API has one, else the first IGDB
+   artwork (1080p), else the cover. */
+function heroBackground(game) {
+  return game.banner
+    || (Array.isArray(game.artworks) && game.artworks[0])
+    || game.background_image
+    || game.cover
+    || '';
+}
+
 function renderHero(game) {
   const wrap = document.getElementById('hero-wrap');
   if (!wrap) return;
@@ -455,7 +505,7 @@ function renderHero(game) {
   // Background — prefer banner (3840×1240 wide hero image), fall back to background_image
   const bg = document.createElement('div');
   bg.className = 'game-hero__bg';
-  const bgSrc = game.banner || game.background_image || '';
+  const bgSrc = heroBackground(game);
   if (bgSrc) {
     bg.setAttribute('style', `background-image: url('${bgSrc}')`);
   }
@@ -516,6 +566,13 @@ function renderHero(game) {
     eb.textContent = game.genres[0];
     eyebrow.appendChild(eb);
   }
+  // Anything other than "Released" (Early Access, Beta, Cancelled, Delisted…) gets a flag
+  if (game.status && game.status !== 'Released') {
+    const st = document.createElement('span');
+    st.className = 'game-status-pill' + (/cancel|delist|offline/i.test(game.status) ? ' game-status-pill--bad' : '');
+    st.textContent = game.status;
+    eyebrow.appendChild(st);
+  }
 
   // Title
   const title = document.createElement('h1');
@@ -559,6 +616,12 @@ function renderHero(game) {
     mc.className = 'metacritic-badge ' + (score >= 75 ? 'metacritic-badge--green' : score >= 50 ? 'metacritic-badge--yellow' : 'metacritic-badge--red');
     mc.textContent = score;
     ratingRow.appendChild(mc);
+  } else if (game.criticScore) {
+    const cs = document.createElement('span');
+    cs.className = 'metacritic-badge critic-badge ' + (game.criticScore >= 75 ? 'metacritic-badge--green' : game.criticScore >= 50 ? 'metacritic-badge--yellow' : 'metacritic-badge--red');
+    cs.textContent = game.criticScore;
+    cs.title = `Critic score${game.criticCount ? ` · ${game.criticCount} review${game.criticCount === 1 ? '' : 's'}` : ''}`;
+    ratingRow.appendChild(cs);
   }
 
   // Price / demo pills — populated by renderPrice() / renderDemo(). Lives
@@ -642,6 +705,9 @@ const STAT_ICONS = {
   publisher: inlineSvg(`<path d="M3 11l18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 0 1-5.8-1.6"/>`, true),
   released:  inlineSvg(`<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>`, true),
   updated:   inlineSvg(`<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>`, true),
+  franchise: inlineSvg(`<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>`, true),
+  engine:    inlineSvg(`<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/>`, true),
+  age:       inlineSvg(`<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>`, true),
   playtime:  inlineSvg(`<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>`, true),
 };
 
@@ -654,7 +720,7 @@ function renderMeta(game) {
   section.className = 'game-meta';
 
   if (game.platforms && game.platforms.length) {
-    section.appendChild(buildMetaGroup('Platforms', game.platforms, PlatformIconClasses, false));
+    section.appendChild(buildMetaGroup('Platforms', game.platforms, PlatformIconClasses, false, platformIconFor));
   }
   if (game.stores && game.stores.length) {
     section.appendChild(buildMetaGroup('Available On', game.stores, StoreIconClasses, false));
@@ -662,6 +728,15 @@ function renderMeta(game) {
   if (game.genres && game.genres.length) {
     section.appendChild(buildMetaGroup('Genres', game.genres, {}, true));
   }
+  if (game.modes && game.modes.length) {
+    section.appendChild(buildMetaGroup('Game Modes', game.modes, {}, true));
+  }
+  if (game.perspectives && game.perspectives.length) {
+    section.appendChild(buildMetaGroup('Perspective', game.perspectives, {}, true));
+  }
+
+  const ttb = buildTimeToBeat(game.timeToBeat);
+  if (ttb) section.appendChild(ttb);
 
   const stats = document.createElement('div');
   stats.className = 'meta-stats';
@@ -674,11 +749,22 @@ function renderMeta(game) {
   if (game.release_date) {
     stats.appendChild(buildMetaStat(STAT_ICONS.released, 'Released', fmtDate(game.release_date)));
   }
+  const franchises = [...new Set([game.collection, ...(game.franchises || [])].filter(Boolean))];
+  if (franchises.length) {
+    stats.appendChild(buildMetaStat(STAT_ICONS.franchise, franchises.length > 1 ? 'Franchises' : 'Franchise', franchises.join(', ')));
+  }
+  if (game.engines && game.engines.length) {
+    stats.appendChild(buildMetaStat(STAT_ICONS.engine, 'Engine', game.engines.join(', ')));
+  }
+  const ages = (game.ageRatings || []).map((a) => `${a.org} ${a.rating}`);
+  if (ages.length) {
+    stats.appendChild(buildMetaStat(STAT_ICONS.age, 'Age Rating', ages.slice(0, 3).join(' · ')));
+  }
+  if (game.criticScore && game.metacritic) {
+    stats.appendChild(buildMetaStat(STAT_ICONS.age, 'Critics', `${game.criticScore}/100${game.criticCount ? ` (${game.criticCount} reviews)` : ''}`));
+  }
   if (game.latest_update) {
     stats.appendChild(buildMetaStat(STAT_ICONS.updated, 'Recent Update', fmtDate(game.latest_update)));
-  }
-  if (game.playtime) {
-    stats.appendChild(buildMetaStat(STAT_ICONS.playtime, 'Avg. Playtime', `${game.playtime} hours`));
   }
   if (stats.children.length) section.appendChild(stats);
 
@@ -688,7 +774,52 @@ function renderMeta(game) {
   // descriptors, not "where/how to play" facts. See renderDescription().
 }
 
-function buildMetaGroup(label, items, iconClassMap, isGenre) {
+/* ── Time to beat (IGDB game_time_to_beats — same idea as HowLongToBeat) ──
+   timeToBeat = { rushed, normal, complete, submissions } in hours, any may be null */
+function fmtHours(h) {
+  if (h == null) return null;
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))}m`;
+  return `${Number.isInteger(h) ? h : h.toFixed(1)}h`;
+}
+
+function buildTimeToBeat(t) {
+  if (!t) return null;
+  const tiles = [
+    ['Rushed', t.rushed, 'Main story, skipping everything optional'],
+    ['Normal', t.normal, 'Main story plus some side content'],
+    ['Completionist', t.complete, '100% — everything'],
+  ].filter(([, v]) => v != null);
+  if (!tiles.length) return null;
+
+  const group = document.createElement('div');
+  group.className = 'meta-group ttb';
+
+  const lbl = document.createElement('div');
+  lbl.className = 'meta-group__label';
+  lbl.textContent = 'Time to Beat' + (t.submissions ? ` · ${t.submissions.toLocaleString('en-US')} player${t.submissions === 1 ? '' : 's'}` : '');
+  group.appendChild(lbl);
+
+  const grid = document.createElement('div');
+  grid.className = 'ttb__grid';
+  tiles.forEach(([name, hours, hint]) => {
+    const tile = document.createElement('div');
+    tile.className = 'ttb__tile';
+    tile.title = hint;
+    const val = document.createElement('div');
+    val.className = 'ttb__value';
+    val.textContent = fmtHours(hours);
+    const nm = document.createElement('div');
+    nm.className = 'ttb__label';
+    nm.textContent = name;
+    tile.appendChild(val);
+    tile.appendChild(nm);
+    grid.appendChild(tile);
+  });
+  group.appendChild(grid);
+  return group;
+}
+
+function buildMetaGroup(label, items, iconClassMap, isGenre, resolveIcon) {
   const group = document.createElement('div');
   group.className = 'meta-group';
 
@@ -704,7 +835,7 @@ function buildMetaGroup(label, items, iconClassMap, isGenre) {
     pill.className = 'meta-pill' + (isGenre ? ' meta-pill--genre' : '');
 
     if (!isGenre) {
-      const svgMarkup = iconClassMap[item] || PILL_SVGS.generic;
+      const svgMarkup = iconClassMap[item] || (resolveIcon && resolveIcon(item)) || PILL_SVGS.generic;
       const iconWrap = document.createElement('span');
       iconWrap.setAttribute('aria-hidden', 'true');
       iconWrap.style.cssText = 'display:inline-flex;align-items:center;flex-shrink:0;';
@@ -778,6 +909,7 @@ function renderDescription(game) {
     text.className = 'game-description__text truncated';
     // Safe — escaped via sanitizeHTML
     text.innerHTML = sanitizeHTML(game.description);
+    text.style.whiteSpace = 'pre-line'; // IGDB summaries use \n\n between paragraphs
 
     const toggle = document.createElement('button');
     toggle.className = 'game-description__toggle';
@@ -792,6 +924,14 @@ function renderDescription(game) {
     section.appendChild(text);
     section.appendChild(toggle);
     watchClamp(text, toggle, () => text.classList.contains('truncated'));
+  }
+
+  const altNames = [...new Set(game.alternativeNames || [])].filter((n) => n && n !== game.name).slice(0, 4);
+  if (altNames.length) {
+    const aka = document.createElement('p');
+    aka.className = 'game-description__aka';
+    aka.textContent = `Also known as: ${altNames.join(' · ')}`;
+    section.appendChild(aka);
   }
 
   if (hasTags) {
@@ -931,14 +1071,200 @@ function renderDemo(game) {
 
 /* ============================================================
    DLC SECTION — horizontal scroll row (mirrors screenshots layout)
+   Own v2 endpoint, paged: /steam/:appid/dlc (Steam first, like prices),
+   or /games/:id/dlc for games that aren't on Steam.
+   Response: { total, offset, limit, count, DLC: [...] }
    ============================================================ */
-function renderDLCs(game) {
+async function fetchDlcPage(game, offset) {
+  const path = game.steamAppId
+    ? `/steam/${encodeURIComponent(game.steamAppId)}/dlc`
+    : `/games/${encodeURIComponent(game.id)}/dlc`;
+  const data = await apiFetchV2(path, { offset }, { timeout: 30000 });
+  const items = Array.isArray(data) ? data : (data.DLC || data.dlc || data.results || []);
+  const total = (data && typeof data.total === 'number') ? data.total : items.length;
+  return { items, total };
+}
+
+async function initDLCs(game) {
+  const wrap = document.getElementById('dlc-wrap');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  if (game.id == null && !game.steamAppId) return;
+  try {
+    const { items, total } = await fetchDlcPage(game, 0);
+    renderDLCs(game, items, total);
+  } catch (_) {
+    // DLCs are a nice-to-have — a failure just leaves the section hidden
+  }
+}
+
+// Strip the base game's name so cards read "Hearts of Stone Soundtrack",
+// not "The Witcher 3: Wild Hunt - Hearts of Stone Soundtrack".
+function cleanDlcName(name, gameName) {
+  const full = String(name || '').trim();
+  if (!full) return 'DLC';
+  const base = String(gameName || '').trim();
+  if (base && full.toLowerCase().startsWith(base.toLowerCase())) {
+    const rest = full.slice(base.length).replace(/^[\s:–—-]+/, '').trim();
+    if (rest) return rest;
+  }
+  return full;
+}
+
+/* ============================================================
+   TRAILERS — click-to-play YouTube (no iframe until the user asks)
+   SIMILAR GAMES — IGDB similar_games, links to their game pages
+   ============================================================ */
+function buildRailSection({ id, title, count, labelNoun }) {
+  const section = document.createElement('section');
+  section.className = 'dlc-section';
+  section.setAttribute('aria-labelledby', id);
+
+  const header = document.createElement('div');
+  header.className = 'screenshots-header dlc-section__header';
+
+  const titleEl = document.createElement('h2');
+  titleEl.className = 'screenshots-title';
+  titleEl.id = id;
+  titleEl.textContent = title;
+  header.appendChild(titleEl);
+
+  if (count != null) {
+    const badge = document.createElement('span');
+    badge.className = 'dlc-count';
+    badge.textContent = count;
+    header.appendChild(badge);
+  }
+
+  const spacer = document.createElement('div');
+  spacer.style.flex = '1';
+  header.appendChild(spacer);
+
+  const track = document.createElement('div');
+  track.className = 'dlc-track';
+
+  const navRow = document.createElement('div');
+  navRow.className = 'screenshots-nav';
+  [['left', '15 18 9 12 15 6'], ['right', '9 18 15 12 9 6']].forEach(([dir, pts]) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'screenshots-nav-btn';
+    btn.setAttribute('aria-label', `Scroll ${labelNoun} ${dir}`);
+    btn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="${pts}"/></svg>`;
+    btn.addEventListener('click', () => track.scrollBy({ left: dir === 'left' ? -260 : 260, behavior: 'smooth' }));
+    navRow.appendChild(btn);
+  });
+  header.appendChild(navRow);
+
+  section.appendChild(header);
+  section.appendChild(track);
+  return { section, track };
+}
+
+function renderVideos(game) {
+  const wrap = document.getElementById('videos-wrap');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+
+  const videos = (game.videos || []).filter((v) => v && /^[\w-]{6,20}$/.test(v.id || '')).slice(0, 8);
+  if (!videos.length) return;
+
+  const { section, track } = buildRailSection({ id: 'videos-heading', title: 'Trailers', count: videos.length, labelNoun: 'trailers' });
+
+  videos.forEach((v) => {
+    const card = document.createElement('div');
+    card.className = 'video-card';
+
+    const thumb = document.createElement('button');
+    thumb.type = 'button';
+    thumb.className = 'video-card__thumb';
+    thumb.setAttribute('aria-label', `Play ${v.name || 'trailer'}`);
+
+    const img = document.createElement('img');
+    img.alt = '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.setAttribute('src', `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`);
+    img.addEventListener('error', () => { img.style.display = 'none'; });
+    thumb.appendChild(img);
+
+    const play = document.createElement('span');
+    play.className = 'video-card__play';
+    play.setAttribute('aria-hidden', 'true');
+    play.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+    thumb.appendChild(play);
+
+    thumb.addEventListener('click', () => {
+      const frame = document.createElement('iframe');
+      frame.className = 'video-card__frame';
+      frame.src = `https://www.youtube-nocookie.com/embed/${v.id}?autoplay=1&rel=0`;
+      frame.title = v.name || 'Trailer';
+      frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+      frame.allowFullscreen = true;
+      thumb.replaceWith(frame);
+    }, { once: true });
+
+    const name = document.createElement('div');
+    name.className = 'dlc-card__name';
+    name.textContent = v.name || 'Trailer';
+    name.title = v.name || 'Trailer';
+
+    card.appendChild(thumb);
+    card.appendChild(name);
+    track.appendChild(card);
+  });
+
+  wrap.appendChild(section);
+}
+
+function renderSimilar(game) {
+  const wrap = document.getElementById('similar-wrap');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+
+  const games = (game.similarGames || []).filter((g) => g && g.id != null && g.name).slice(0, 12);
+  if (!games.length) return;
+
+  const { section, track } = buildRailSection({ id: 'similar-heading', title: 'Similar Games', count: null, labelNoun: 'similar games' });
+
+  games.forEach((g) => {
+    const card = document.createElement('a');
+    card.className = 'similar-card';
+    card.href = GameData.href({ igdbId: g.id, slug: g.slug, name: g.name });
+
+    const coverWrap = document.createElement('div');
+    coverWrap.className = 'similar-card__cover';
+    if (g.cover) {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.setAttribute('src', g.cover);
+      img.addEventListener('error', () => img.replaceWith(buildHeroCoverFallback()));
+      coverWrap.appendChild(img);
+    } else {
+      coverWrap.appendChild(buildHeroCoverFallback());
+    }
+
+    const name = document.createElement('div');
+    name.className = 'dlc-card__name';
+    name.textContent = g.name;
+    name.title = g.name;
+
+    card.appendChild(coverWrap);
+    card.appendChild(name);
+    track.appendChild(card);
+  });
+
+  wrap.appendChild(section);
+}
+
+function renderDLCs(game, firstPage, total) {
   const wrap = document.getElementById('dlc-wrap');
   if (!wrap) return;
   wrap.innerHTML = '';
 
-  const dlcs = Array.isArray(game.DLC) ? game.DLC : [];
-  if (!dlcs.length) return; // hidden when empty
+  if (!firstPage.length) return; // hidden when empty
 
   const section = document.createElement('section');
   section.className = 'dlc-section';
@@ -955,7 +1281,7 @@ function renderDLCs(game) {
 
   const countBadge = document.createElement('span');
   countBadge.className = 'dlc-count';
-  countBadge.textContent = dlcs.length;
+  countBadge.textContent = Math.max(total, firstPage.length);
 
   // Space filler so nav buttons push to the right
   const spacer = document.createElement('div');
@@ -992,91 +1318,134 @@ function renderDLCs(game) {
   prevBtn.addEventListener('click', () => track.scrollBy({ left: -220, behavior: 'smooth' }));
   nextBtn.addEventListener('click', () => track.scrollBy({ left:  220, behavior: 'smooth' }));
 
-  dlcs.forEach(dlc => {
-    const card = document.createElement('div');
-    card.className = 'dlc-card';
+  let loaded = 0;
 
-    // ── Image (460×215 Steam DLC header art ratio) ──
-    const imgWrap = document.createElement('div');
-    imgWrap.className = 'dlc-card__img-wrap';
+  // Appends a page of cards, plus a trailing "Load more" card while more remain.
+  const appendPage = (items) => {
+    items.forEach(dlc => track.appendChild(buildDlcCard(dlc, game)));
+    loaded += items.length;
+    if (loaded < total) track.appendChild(buildMoreCard());
+  };
 
-    if (dlc.image) {
-      const img = document.createElement('img');
-      img.className = 'dlc-card__img';
-      img.alt = '';
-      img.width = 460;
-      img.height = 215;
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      img.setAttribute('src', dlc.image);
-      img.addEventListener('error', () => {
-        imgWrap.innerHTML = '';
-        const ph = buildDlcPlaceholder();
-        imgWrap.appendChild(ph);
-      });
-      imgWrap.appendChild(img);
-    } else {
-      imgWrap.appendChild(buildDlcPlaceholder());
-    }
+  const buildMoreCard = () => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'dlc-card dlc-card--more';
+    const label = document.createElement('span');
+    label.className = 'dlc-card--more__label';
+    label.textContent = `Load more · ${total - loaded} left`;
+    btn.appendChild(label);
 
-    card.appendChild(imgWrap);
-
-    // ── Name ──
-    const nameEl = document.createElement('div');
-    nameEl.className = 'dlc-card__name';
-    const cleanName = (dlc.name || '').replace(/^[^:]+:\s*/, '').trim() || dlc.name || 'DLC';
-    nameEl.textContent = cleanName;
-    nameEl.title = dlc.name || '';
-    card.appendChild(nameEl);
-
-    // ── Price (same pill format as the main price pill) ──
-    const p = dlc.price;
-    if (p) {
-      const dlcCurrent  = (p.current  || '').trim();
-      const dlcOriginal = (p.original || '').trim();
-      const dlcDiscount = parseInt(p.discount || 0, 10);
-      const dlcOnSale   = !!p.onSale;
-      const dlcFree     = !dlcCurrent || dlcCurrent === '$0' || dlcCurrent === '$0.00'
-                          || dlcCurrent.toLowerCase() === 'free';
-
-      const pill = document.createElement('div');
-      pill.className = 'price-pill dlc-price-pill';
-
-      if (dlcFree) {
-        pill.classList.add('price-pill--free');
-        pill.innerHTML = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
-        pill.appendChild(document.createTextNode('Free'));
-      } else if (dlcOnSale && dlcOriginal && dlcDiscount > 0) {
-        pill.classList.add('price-pill--sale');
-        const badge = document.createElement('span');
-        badge.className = 'price-pill__discount';
-        badge.textContent = `-${dlcDiscount}%`;
-        const orig = document.createElement('span');
-        orig.className = 'price-pill__original';
-        orig.textContent = dlcOriginal;
-        const cur = document.createElement('span');
-        cur.className = 'price-pill__current';
-        cur.textContent = dlcCurrent;
-        pill.appendChild(badge);
-        pill.appendChild(orig);
-        pill.appendChild(cur);
-      } else {
-        pill.classList.add('price-pill--regular');
-        const cur = document.createElement('span');
-        cur.className = 'price-pill__current';
-        cur.textContent = dlcCurrent;
-        pill.appendChild(cur);
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      label.textContent = 'Loading…';
+      try {
+        const next = await fetchDlcPage(game, loaded);
+        btn.remove();
+        if (!next.items.length) return;      // server has nothing further
+        appendPage(next.items);
+      } catch (err) {
+        Toast.error(`Couldn't load more DLCs. ${err.message}`);
+        btn.disabled = false;
+        label.textContent = `Load more · ${total - loaded} left`;
       }
+    });
+    return btn;
+  };
 
-      card.appendChild(pill);
-    }
-
-    track.appendChild(card);
-  });
+  appendPage(firstPage);
 
   section.appendChild(header);
   section.appendChild(track);
   wrap.appendChild(section);
+}
+
+function buildDlcCard(dlc, game) {
+  const card = document.createElement('div');
+  card.className = 'dlc-card';
+
+  // ── Image (460×215 Steam DLC header art ratio) ──
+  const imgWrap = document.createElement('div');
+  imgWrap.className = 'dlc-card__img-wrap';
+
+  if (dlc.image) {
+    const img = document.createElement('img');
+    img.className = 'dlc-card__img';
+    img.alt = '';
+    img.width = 460;
+    img.height = 215;
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.setAttribute('src', dlc.image);
+    img.addEventListener('error', () => {
+      imgWrap.innerHTML = '';
+      imgWrap.appendChild(buildDlcPlaceholder());
+    });
+    imgWrap.appendChild(img);
+  } else {
+    imgWrap.appendChild(buildDlcPlaceholder());
+  }
+  card.appendChild(imgWrap);
+
+  // ── Name ──
+  const nameEl = document.createElement('div');
+  nameEl.className = 'dlc-card__name';
+  nameEl.textContent = cleanDlcName(dlc.name, game && game.name);
+  nameEl.title = dlc.name || '';
+  card.appendChild(nameEl);
+
+  // ── Release (e.g. "Feb 10, 2020" / "Coming soon") ──
+  if (dlc.released) {
+    const rel = document.createElement('div');
+    rel.className = 'dlc-card__released';
+    rel.textContent = dlc.released;
+    card.appendChild(rel);
+  }
+
+  // ── Price (same pill format as the main price pill) ──
+  // v2 sends either a price object or a plain string such as "Coming Soon".
+  const p = typeof dlc.price === 'string' ? { current: dlc.price } : dlc.price;
+  if (p) {
+    const dlcCurrent  = (p.current  || '').trim();
+    const dlcOriginal = (p.original || '').trim();
+    const dlcDiscount = parseInt(p.discount || 0, 10);
+    const dlcOnSale   = !!p.onSale;
+    const dlcFree     = !dlcCurrent || dlcCurrent === '$0' || dlcCurrent === '$0.00'
+                        || dlcCurrent.toLowerCase() === 'free';
+
+    const pill = document.createElement('div');
+    pill.className = 'price-pill dlc-price-pill';
+
+    if (dlcFree) {
+      pill.classList.add('price-pill--free');
+      pill.innerHTML = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
+      pill.appendChild(document.createTextNode('Free'));
+    } else if (dlcOnSale && dlcOriginal && dlcDiscount > 0) {
+      pill.classList.add('price-pill--sale');
+      const badge = document.createElement('span');
+      badge.className = 'price-pill__discount';
+      badge.textContent = `-${dlcDiscount}%`;
+      const orig = document.createElement('span');
+      orig.className = 'price-pill__original';
+      orig.textContent = dlcOriginal;
+      const cur = document.createElement('span');
+      cur.className = 'price-pill__current';
+      cur.textContent = dlcCurrent;
+      pill.appendChild(badge);
+      pill.appendChild(orig);
+      pill.appendChild(cur);
+    } else {
+      pill.classList.add('price-pill--regular');
+      const cur = document.createElement('span');
+      cur.className = 'price-pill__current';
+      cur.textContent = dlcCurrent;
+      pill.appendChild(cur);
+    }
+
+    card.appendChild(pill);
+  }
+
+  return card;
 }
 
 function buildDlcPlaceholder() {
@@ -1089,8 +1458,16 @@ function buildDlcPlaceholder() {
 /* ============================================================
    SCREENSHOTS + LIGHTBOX
    ============================================================ */
+/* v2 screenshots are { thumb, full } (IGDB t_screenshot_med / t_1080p).
+   Plain URL strings are still accepted. */
+function normalizeShot(s) {
+  if (typeof s === 'string') return { thumb: s, full: s };
+  const full = (s && (s.full || s.image || s.url)) || '';
+  return { thumb: (s && s.thumb) || full, full };
+}
+
 function renderScreenshots(shots) {
-  lightboxImages = shots.filter(s => typeof s === 'string' ? s : (s.image || s.url || s));
+  lightboxImages = (Array.isArray(shots) ? shots : []).map(normalizeShot).filter(s => s.full);
 
   const wrap = document.getElementById('screenshots-wrap');
   if (!wrap) return;
@@ -1139,8 +1516,7 @@ function renderScreenshots(shots) {
   nextBtn.addEventListener('click', () => { track.scrollBy({ left:  260, behavior: 'smooth' }); });
 
   lightboxImages.forEach((shot, i) => {
-    const src = typeof shot === 'string' ? shot : (shot.image || shot.url || '');
-    if (!src) return;
+    const src = shot.full;
 
     const thumb = document.createElement('button');
     thumb.className = 'screenshot-thumb';
@@ -1153,14 +1529,13 @@ function renderScreenshots(shots) {
     img.height  = 135;
     img.loading = 'lazy';
     img.decoding = 'async';
-    // ~2x the display size (240px) for retina sharpness, still a fraction
-    // of the 1920px original
-    img.setAttribute('src', rawgResize(src, 480));
-    img.setAttribute('src', rawgResize(src, 480));
+    // IGDB's t_screenshot_med (569x320) is ~2x the 240px display size, so it
+    // stays sharp on retina without pulling the 1080p original
+    img.setAttribute('src', shot.thumb || src);
     img.addEventListener('error', () => {
       if (!img.dataset.fallback && img.src !== src) {
         img.dataset.fallback = '1';
-        img.src = src;              // original media.rawg.io URL
+        img.src = src;              // full-size URL
       } else {
         thumb.style.display = 'none';
       }
@@ -1224,7 +1599,7 @@ function updateLightboxImage() {
 
 function getLightboxSrc(i) {
   const shot = lightboxImages[i];
-  return typeof shot === 'string' ? shot : (shot && (shot.image || shot.url)) || '';
+  return (shot && shot.full) || '';
 }
 
 function lightboxKeyHandler(e) {
@@ -1400,13 +1775,13 @@ function renderSteamBanner(steamId, game) {
 }
 
 async function reloadPersonalProgress(game) {
-  const steamId = SteamID.get();
-  const gameId  = game && (game.rawgId || game.id);
-  if (!steamId || !gameId) return;
+  const steamId  = SteamID.get();
+  const appId    = game && game.steamAppId;
+  if (!steamId || !appId) return;
 
   try {
     const achParams = `?steamId=${encodeURIComponent(steamId)}`;
-    const data = await apiFetch(`/games/${encodeURIComponent(gameId)}/achievements${achParams}`);
+    const data = await apiFetch(`/games/steam/${encodeURIComponent(appId)}/achievements${achParams}`);
     allAchievements = normalizeAchievements(data);
     renderAchievements();
   } catch (err) {
@@ -1791,29 +2166,29 @@ document.addEventListener('DOMContentLoaded', () => {
    BOOKMARK BUTTON
    ============================================================ */
 function buildBookmarkButton(game) {
-  const rawgId = game.rawgId || game.id;
   const btn = document.createElement('button');
-  btn.className = 'bookmark-btn' + (Bookmarks.isBookmarked(rawgId) ? ' bookmarked' : '');
+  btn.className = 'bookmark-btn' + (Bookmarks.isBookmarked(game) ? ' bookmarked' : '');
   btn.setAttribute('type', 'button');
-  btn.setAttribute('aria-label', Bookmarks.isBookmarked(rawgId) ? 'Remove bookmark' : 'Bookmark this game');
+  btn.setAttribute('aria-label', Bookmarks.isBookmarked(game) ? 'Remove bookmark' : 'Bookmark this game');
 
 const iconOutline = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display: block;"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`;
 const iconFilled  = `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display: block;"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`;
 
   function refreshIcon() {
-    btn.innerHTML = Bookmarks.isBookmarked(rawgId) ? iconFilled : iconOutline;
-    btn.classList.toggle('bookmarked', Bookmarks.isBookmarked(rawgId));
-    btn.setAttribute('aria-label', Bookmarks.isBookmarked(rawgId) ? 'Remove bookmark' : 'Bookmark this game');
+    btn.innerHTML = Bookmarks.isBookmarked(game) ? iconFilled : iconOutline;
+    btn.classList.toggle('bookmarked', Bookmarks.isBookmarked(game));
+    btn.setAttribute('aria-label', Bookmarks.isBookmarked(game) ? 'Remove bookmark' : 'Bookmark this game');
   }
 
   refreshIcon();
 
   btn.addEventListener('click', () => {
     Bookmarks.toggle({
-      rawgId,
-      name:  game.name  || '',
-      slug:  game.slug  || '',
-      cover: game.cover || game.background_image || '',
+      id:         game.id,
+      steamAppId: game.steamAppId,
+      name:       game.name  || '',
+      slug:       game.slug  || '',
+      cover:      game.cover || game.background_image || '',
     });
     refreshIcon();
     // Pulse animation
@@ -1866,7 +2241,7 @@ function initExportModal() {
       slug: gameData.slug || '',
       cover: gameData.cover || gameData.background_image || '',
       banner: gameData.banner || '',
-      background: gameData.banner || gameData.background_image || gameData.cover || '',
+      background: heroBackground(gameData),
     } : null,
     getAll: () => allAchievements,
     getView: () => getFilteredAchievements(),

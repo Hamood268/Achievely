@@ -1693,7 +1693,8 @@ function formatLastPlayed(unixSecs) {
 }
 
 function buildProfileGameCard(game, isPerfect, isOwned = false) {
-  const href = buildGameHref(game.rawgId, game.slug);
+  // Steam-library game (v1) -> opens by Steam app id (v2 /steam/:appid)
+  const href = GameData.href({ steamAppId: game.appId, slug: game.slug, name: game.name });
 
   // Games with no Steam achievements (demos, some free/indie titles…) have nothing to
   // show a completion bar / percentage for — they only get name + playtime.
@@ -1704,21 +1705,6 @@ function buildProfileGameCard(game, isPerfect, isOwned = false) {
   card.className = 'profile-game-card';
   card.setAttribute('aria-label', game.name);
   card.setAttribute('title', game.name);
-
-  // Persist screenshots so game.html can display them (detail endpoint
-  // does not return screenshots).
-  card.addEventListener('click', () => {
-    const rawgId = game.rawgId;
-    const shots  = game.screenshots || game.short_screenshots || [];
-    if (rawgId != null && shots.length) {
-      try {
-        sessionStorage.setItem(
-          `game_screenshots_${rawgId}`,
-          JSON.stringify(shots)
-        );
-      } catch (_) { /* storage unavailable — fail silently */ }
-    }
-  });
 
   // Cover wrap
   const coverWrap = document.createElement('div');
@@ -1849,14 +1835,6 @@ function buildProfileGameCard(game, isPerfect, isOwned = false) {
   card.appendChild(info);
 
   return card;
-}
-
-function buildGameHref(rawgId, slug) {
-  const params = new URLSearchParams();
-  // Prefer slug for human-friendly URLs; fall back to id only if no slug
-  if (slug)           params.set('name', String(slug));
-  else if (rawgId != null) params.set('name', String(rawgId));
-  return `game.html?${params}`;
 }
 
 /* ============================================================

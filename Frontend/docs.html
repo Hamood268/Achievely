@@ -482,7 +482,7 @@
       <h2>Release calendar</h2>
       <p class="sub">A full month grid for tracking what's coming out and when.</p>
       <div class="prose">
-        <p>The calendar lays out upcoming releases across a <strong>responsive month grid</strong>, sorted alphabetically within each day. Tapping into a day opens a detail view — a modal on desktop, a bottom sheet on mobile — with hover animations that make browsing a busy month feel light rather than cluttered.</p>
+        <p>The calendar lays out upcoming releases across a <strong>responsive month grid</strong>, ranked by anticipation within each day, so the most-followed release leads (each day shows its top releases only). Tapping into a day opens a detail view — a modal on desktop, a bottom sheet on mobile — with hover animations that make browsing a busy month feel light rather than cluttered.</p>
       </div>
     </section>
 
@@ -497,7 +497,7 @@
       <div class="kv">
         <dt>Server</dt><dd>Express, deployed on Render.</dd>
         <dt>Caching layer</dt><dd>Redis via Upstash — backs both achievement data and rendered share cards.</dd>
-        <dt>Game data</dt><dd>RAWG API for release info, covers, and metadata.</dd>
+        <dt>Game data</dt><dd>IGDB for release info, covers, screenshots, and metadata.</dd>
         <dt>Persistence</dt><dd>No database for user data — SteamID and preferences live in the browser's localStorage by design.</dd>
       </div>
     </section>

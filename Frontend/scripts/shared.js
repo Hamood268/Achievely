@@ -39,9 +39,19 @@ const API_BASE = (typeof window !== 'undefined' && window.ACHIEVELY_API)
   ? window.ACHIEVELY_API
   : '/api/v1';
 
+/* Resolves the API root for a version. v1 = window.ACHIEVELY_API (or /api/v1).
+   v2 = window.ACHIEVELY_API_V2 if set, otherwise the v1 root with /v1 -> /v2,
+   so a deployment that only overrides ACHIEVELY_API keeps working. */
+function apiBase(version) {
+  const v1 = (typeof window !== 'undefined' && window.ACHIEVELY_API) ? window.ACHIEVELY_API : '/api/v1';
+  if (version !== 'v2') return v1;
+  if (typeof window !== 'undefined' && window.ACHIEVELY_API_V2) return window.ACHIEVELY_API_V2;
+  return /\/v1\/?$/.test(v1) ? v1.replace(/\/v1\/?$/, '/v2') : '/api/v2';
+}
+
 async function apiFetch(path, params = {}, options = {}) {
-  // Build absolute URL — relative API_BASE needs location.origin as base
-  const rawUrl  = path.startsWith('http') ? path : API_BASE + path;
+  // Build absolute URL — relative API root needs location.origin as base
+  const rawUrl  = path.startsWith('http') ? path : apiBase(options.version) + path;
   const base    = rawUrl.startsWith('/') ? location.origin : undefined;
   const urlObj  = base ? new URL(rawUrl, base) : new URL(rawUrl);
   Object.entries(params).forEach(([k, v]) => urlObj.searchParams.set(k, v));
@@ -50,14 +60,22 @@ async function apiFetch(path, params = {}, options = {}) {
   const timeout = options.timeout || 60000;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeout);
+
+  // Caller-supplied signal (e.g. the search controller cancelling a stale query)
+  if (options.signal) {
+    if (options.signal.aborted) controller.abort();
+    else options.signal.addEventListener('abort', () => controller.abort(), { once: true });
+  }
 
   try {
     const res = await fetch(urlObj.toString(), { signal: controller.signal });
     clearTimeout(timer);
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      const err = new Error(body.message || `HTTP ${res.status}`);
+      // v1 errors use { message }, v2 errors use { error }
+      const err = new Error(body.message || body.error || `HTTP ${res.status}`);
       err.status = res.status;
       // 5xx are typically transient (server hiccup / upstream issue) — worth auto-retrying.
       // 4xx are application errors (bad id, private profile, etc.) — retrying won't help.
@@ -67,6 +85,8 @@ async function apiFetch(path, params = {}, options = {}) {
     return await res.json();
   } catch (err) {
     clearTimeout(timer);
+    // Aborted by the caller (not a timeout): pass it through untouched
+    if (err.name === 'AbortError' && !timedOut) throw err;
     if (err.name === 'AbortError') {
       const timeoutErr = new Error('Request timed out. Check your connection.');
       timeoutErr.isConnectionError = true;
@@ -79,6 +99,125 @@ async function apiFetch(path, params = {}, options = {}) {
   }
 }
 window.apiFetch = apiFetch;
+
+/* v2 (IGDB-backed) endpoints: search, trending, recent, upcoming, calendar,
+   games/:id, steam/:appid, steam/covers, DLCs.
+   Achievements, users/profile and banner are still v1 — use apiFetch for those. */
+const apiFetchV2 = (path, params = {}, options = {}) =>
+  apiFetch(path, params, { ...options, version: 'v2' });
+window.apiFetchV2 = apiFetchV2;
+
+/* ============================================================
+   GAME DATA ADAPTER (v2 / IGDB)
+   v2 returns covers as { small, big, big2x }, genres as [{ name }]
+   and platforms as [{ platform: { name } }]. The UI works with plain
+   strings, so every v2 game goes through GameData.card() / .detail()
+   once, right after the fetch. Adapted objects keep every original
+   field and add:
+     igdbId, cover (string), coverSmall, coverBig, background_image,
+     genres (string[]), platforms (string[]), released / release_date
+   ============================================================ */
+const GameData = (() => {
+  const slugify = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+
+  const nameList = (arr) => (Array.isArray(arr) ? arr : [])
+    .map((x) => (typeof x === 'string' ? x : x && x.name)).filter(Boolean);
+
+  const platformList = (arr) => (Array.isArray(arr) ? arr : [])
+    .map((p) => (typeof p === 'string' ? p : (p && p.platform && p.platform.name) || (p && p.name)))
+    .filter(Boolean);
+
+  // IGDB website type (see IgdbMapper.classifyUrl) -> label used by the store pills
+  const STORE_LABELS = {
+    steam: 'Steam', epic: 'Epic Games', gog: 'GOG',
+    playstation: 'PlayStation Store', xbox: 'Xbox Store', nintendo: 'Nintendo eShop',
+    appstore: 'App Store', googleplay: 'Google Play', itch: 'itch.io',
+  };
+
+  // IGDB updated_at is a unix timestamp in seconds
+  const toDate = (v) => {
+    if (v == null || v === '') return null;
+    if (typeof v === 'number' || /^\d+$/.test(String(v))) {
+      const n = Number(v);
+      return new Date((n < 1e12 ? n * 1000 : n)).toISOString().slice(0, 10);
+    }
+    return String(v).split('T')[0];
+  };
+
+  function card(g) {
+    if (!g || typeof g !== 'object') return null;
+    if (g.__adapted) return g;
+    const c = (g.cover && typeof g.cover === 'object') ? g.cover : {};
+    const cover = typeof g.cover === 'string'
+      ? g.cover
+      : (c.big2x || c.big || c.small || g.background_image || '');
+    // Mapper emits `releaseDate`; some v2 list responses use `release` / `released`
+    const released = g.releaseDate || g.released || g.release || g.release_date || null;
+    return {
+      ...g,
+      __adapted: true,
+      id: g.id,
+      igdbId: g.id != null ? g.id : null,
+      slug: g.slug || slugify(g.name),
+      name: g.name || 'Unknown',
+      cover,
+      coverSmall: c.small || cover,
+      coverBig: c.big || cover,
+      background_image: g.background_image || c.big || cover,
+      genres: nameList(g.genres),
+      platforms: platformList(g.platforms),
+      released,
+      release_date: released,
+    };
+  }
+
+  const list = (data) => {
+    const arr = Array.isArray(data) ? data : ((data && (data.games || data.results || data.items)) || []);
+    return arr.map(card).filter(Boolean);
+  };
+
+  // Full shape for the game page (/games/:id, /steam/:appid)
+  function detail(g) {
+    const c = card(g);
+    if (!c) return null;
+
+    const seen = new Set();
+    const stores = [];
+    (Array.isArray(g.stores) ? g.stores : []).forEach((s) => {
+      const label = s && STORE_LABELS[s.type];
+      if (label && !seen.has(label)) { seen.add(label); stores.push(label); }
+    });
+
+    return {
+      ...c,
+      description: g.description || g.storyline || '',
+      screenshots: Array.isArray(g.screenshots) ? g.screenshots : [],
+      artworks: Array.isArray(g.artworks) ? g.artworks : [],
+      tags: nameList(g.themes),
+      developers: nameList(g.developers),
+      publishers: nameList(g.publishers),
+      stores,
+      storeLinks: Array.isArray(g.stores) ? g.stores : [],
+      latest_update: toDate(g.updatedAt),
+    };
+  }
+
+  /* Link to the game page. Pass { igdbId, steamAppId, slug, name }.
+     igdb  -> /games/:id        (canonical)
+     steam -> /steam/:appid     (Steam-library games that have no IGDB id yet)
+     name  -> readable slug; on its own it is resolved through search (old links) */
+  function href(g) {
+    const p = new URLSearchParams();
+    if (g && g.igdbId != null) p.set('igdb', String(g.igdbId));
+    else if (g && g.steamAppId != null) p.set('steam', String(g.steamAppId));
+    const slug = (g && g.slug) || slugify(g && g.name);
+    if (slug) p.set('name', slug);
+    return `game.html?${p}`;
+  }
+
+  return { card, list, detail, href, slugify, STORE_LABELS };
+})();
+window.GameData = GameData;
 
 /* ── Auto-Reconnect Helper ──
    Wraps an async task and automatically retries it when it fails with a
@@ -690,7 +829,10 @@ window.renderEmptyState = renderEmptyState;
 /* ============================================================
    BOOKMARK SYSTEM
    Storage: localStorage key "achievely_bookmarks"
-   Shape: [{ rawgId, name, slug, cover }]
+   Shape: [{ id, steamAppId, name, slug, cover }]   (id = IGDB id)
+   Older entries saved before the v2 migration only have { rawgId, name,
+   slug, cover }. They are kept and matched by slug, and open through
+   game.html?name=<slug> (resolved via search).
    ============================================================ */
 (function () {
   const KEY = 'achievely_bookmarks';
@@ -704,28 +846,54 @@ window.renderEmptyState = renderEmptyState;
     try { localStorage.setItem(KEY, JSON.stringify(list)); } catch (_) {}
   }
 
+  // Accepts a game object ({ id | igdbId, slug }) or a bare IGDB id.
+  function ref(g) {
+    if (g != null && typeof g === 'object') {
+      const id = g.igdbId != null ? g.igdbId : g.id;
+      return { id: id != null ? String(id) : null, slug: g.slug || '', rawgId: g.rawgId != null ? String(g.rawgId) : null };
+    }
+    return { id: g != null ? String(g) : null, slug: '', rawgId: null };
+  }
+
+  // Same game? Match on IGDB id when both sides have one, otherwise on slug
+  // (that is what lets pre-migration bookmarks still match).
+  function same(b, r) {
+    if (b.id != null && r.id != null) return String(b.id) === r.id;
+    if (b.id == null && b.rawgId != null && r.rawgId != null) return String(b.rawgId) === r.rawgId;
+    return !!(b.slug && r.slug && b.slug === r.slug);
+  }
+
   function getAll()  { return load(); }
   function count()   { return load().length; }
 
-  function isBookmarked(rawgId) {
-    return load().some(b => String(b.rawgId) === String(rawgId));
+  function isBookmarked(game) {
+    const r = ref(game);
+    return load().some(b => same(b, r));
   }
 
   function add(game) {
-    const list = load().filter(b => String(b.rawgId) !== String(game.rawgId));
-    list.unshift({ rawgId: game.rawgId, name: game.name, slug: game.slug || '', cover: game.cover || '' });
+    const r = ref(game);
+    const list = load().filter(b => !same(b, r));
+    list.unshift({
+      id: r.id != null ? Number(r.id) : null,
+      steamAppId: game.steamAppId != null ? Number(game.steamAppId) : null,
+      name: game.name,
+      slug: game.slug || '',
+      cover: game.cover || '',
+    });
     save(list);
     dispatchChange();
   }
 
-  function remove(rawgId) {
-    save(load().filter(b => String(b.rawgId) !== String(rawgId)));
+  function remove(game) {
+    const r = ref(game);
+    save(load().filter(b => !same(b, r)));
     dispatchChange();
   }
 
   function toggle(game) {
-    if (isBookmarked(game.rawgId)) {
-      remove(game.rawgId);
+    if (isBookmarked(game)) {
+      remove(game);
       return false;
     } else {
       add(game);
@@ -819,10 +987,7 @@ window.renderEmptyState = renderEmptyState;
     all.forEach(bm => {
       const item = document.createElement('a');
       item.className = 'bookmark-drawer__item';
-      const params = new URLSearchParams();
-      if (bm.rawgId) params.set('id',   String(bm.rawgId));
-      if (bm.slug)   params.set('name', String(bm.slug));
-      item.href = `game.html?${params}`;
+      item.href = GameData.href({ igdbId: bm.id, steamAppId: bm.steamAppId, slug: bm.slug, name: bm.name });
       item.addEventListener('click', close);
 
       const cover = document.createElement('img');
@@ -844,7 +1009,7 @@ window.renderEmptyState = renderEmptyState;
       removeBtn.addEventListener('click', e => {
         e.preventDefault();
         e.stopPropagation();
-        Bookmarks.remove(bm.rawgId);
+        Bookmarks.remove(bm);
       });
 
       item.appendChild(cover);

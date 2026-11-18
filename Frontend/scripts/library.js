@@ -191,9 +191,8 @@ async function runSearch(query) {
   updateResultsCount('Searching…');
 
   try {
-    const params = new URLSearchParams({ q: query });
-    const data   = await apiFetch(`/search?${params}`);
-    const games  = Array.isArray(data) ? data : (data.results || data.games || []);
+    const data   = await apiFetchV2('/search', { q: query });
+    const games  = GameData.list(data);
 
     if (!games.length) {
       Toast.error(`No results found for "${query}"`);
@@ -253,9 +252,9 @@ async function loadHomeSections() {
   // Trending is the first row on the page, so its first few covers are the
   // likely LCP element — load those eagerly at high priority; everything
   // else (including Trending's own tail) stays lazy/auto.
-  loadSection('trending-track', '/trending',        'Trending', 'scroll', 4);
-  loadSection('recent-track',   '/recent-releases', 'Recently Added');
-  loadSection('upcoming-track', '/upcoming',        'Upcoming', 'upcoming');
+  loadSection('trending-track', '/trending', 'Trending', 'scroll', 4);
+  loadSection('recent-track',   '/recent',   'Recently Added');
+  loadSection('upcoming-track', '/upcoming', 'Upcoming', 'upcoming');
   loadJumpBackIn();
 }
 
@@ -308,7 +307,7 @@ async function loadJumpBackIn() {
       const coverSrc = game.cover || game.background_image
       || (appId ? `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900.jpg` : '');
 
-      const enriched = { ...game, cover: coverSrc, background_image: game.background_image || coverSrc };
+      const enriched = { ...game, steamAppId: appId ? Number(appId) : null, cover: coverSrc, background_image: game.background_image || coverSrc };
       const card = buildGameCard(enriched, 'jumpback');
       track.appendChild(card);
     });
@@ -358,8 +357,8 @@ async function loadSection(trackId, endpoint, label, mode = 'scroll', priorityCo
   renderSkeletonRow(track, 10);
 
   try {
-    const data  = await apiFetch(endpoint);
-    const games = Array.isArray(data) ? data : (data.results || data.games || []);
+    const data  = await apiFetchV2(endpoint);
+    const games = GameData.list(data);
 
     if (!games.length) {
       track.innerHTML = '';
@@ -401,34 +400,20 @@ function optimizedCoverUrl(url, w, h) {
    GAME CARD BUILDER
    ============================================================ */
 function buildGameCard(game, mode = 'scroll', priority = false) {
-  /* game shape:
-     rawgId, name, slug, cover / background_image,
-     rating, metacritic, platforms, genres
-     + optional: userCompletion (0–100) */
+  /* game shape (v2 cards go through GameData.card() first):
+     igdbId, steamAppId, name, slug, cover / background_image,
+     rating, platforms, genres, released
+     + optional: userCompletion (0–100)
+     Jump Back In cards are Steam-library games (v1) and only have steamAppId. */
 
-  const rawgId   = game.rawgId || game.id;
-  const slug     = game.slug   || slugify(game.name || '');
-  const href     = buildGameHref(rawgId, slug);
+  const slug     = game.slug || slugify(game.name || '');
+  const href     = GameData.href({ igdbId: game.igdbId, steamAppId: game.steamAppId, slug, name: game.name });
 
   const card = document.createElement('a');
   card.href      = href;
   card.className = 'game-card';
   card.setAttribute('aria-label', game.name || 'Game');
   card.setAttribute('title', game.name || '');
-
-  // Persist screenshots to sessionStorage before navigation so game.html
-  // can display them (the detail endpoint does not return screenshots).
-  card.addEventListener('click', () => {
-    const shots = game.screenshots || game.short_screenshots || [];
-    if (rawgId != null && shots.length) {
-      try {
-        sessionStorage.setItem(
-          `game_screenshots_${rawgId}`,
-          JSON.stringify(shots)
-        );
-      } catch (_) { /* storage full or unavailable — fail silently */ }
-    }
-  });
 
   // ── Cover image ── wrapped in its own clipping box so oversized source
   // images (and the hover zoom) never bleed past the card's rounded corners.
@@ -616,8 +601,8 @@ function getCompletionPct(game) {
   return null;
 }
 
-/* Reads a release date string from either `released` (upcoming endpoint) or
-   `release_date` (used elsewhere), whichever is present. */
+/* Reads a release date string — GameData.card() fills in both `released`
+   and `release_date` from whichever field the v2 response used. */
 function getReleaseDateStr(game) {
   return game.released || game.release_date || null;
 }
@@ -627,14 +612,6 @@ function completionBadgeClass(pct) {
   if (pct >= 80)  return 'game-card__badge--cyan';
   if (pct >= 1)   return 'game-card__badge--blue';
   return 'game-card__badge--grey';
-}
-
-function buildGameHref(rawgId, slug) {
-  const params = new URLSearchParams();
-  // Prefer slug for human-friendly URLs; fall back to id only if no slug
-  if (slug)           params.set('name', String(slug));
-  else if (rawgId != null) params.set('name', String(rawgId));
-  return `game.html?${params}`;
 }
 
 function slugify(str) {

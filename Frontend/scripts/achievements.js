@@ -5,7 +5,7 @@ let autocompleteIdx  = -1;       // keyboard nav index in dropdown
 let autocompleteList = [];        // current dropdown results
 let currentSort      = 'rarity';
 let currentFilter    = 'all';    // 'all' | 'normal' | 'hidden'
-let currentGame      = null;      // { rawgId, name, cover, ... }
+let currentGame      = null;      // { id (IGDB), steamAppId, name, cover, ... }
 let currentAchievements = [];
 let lookupMode        = 'name';   // 'name' | 'appid'
 let currentSearchQuery = '';      // achievement name/description search, set by the search toggle
@@ -223,9 +223,8 @@ function initSearch() {
 
   const searchCtl = createSearchController({
     fetcher: async (q, signal) => {
-      const params = new URLSearchParams({ q });
-      const data   = await apiFetch(`/search?${params}`, { signal });
-      return Array.isArray(data) ? data : (data.results || data.games || []);
+      const data = await apiFetchV2('/search', { q }, { signal });
+      return GameData.list(data);
     },
     onStart:   () => showDropdownLoading(),
     onResults: (games, q) => {
@@ -359,7 +358,7 @@ function renderDropdownItems(games) {
     item.setAttribute('tabindex', '-1');
 
     // Cover thumbnail — prefer background_image (landscape) for better fit
-    const coverSrc = game.background_image || game.cover || '';
+    const coverSrc = game.coverSmall || game.background_image || game.cover || '';
     const cover = document.createElement('img');
     cover.className = 'autocomplete-item__cover';
     cover.alt       = '';
@@ -466,12 +465,27 @@ async function selectGame(game) {
   // Show skeleton grid
   showSkeletonGrid(12);
 
-  // Fetch achievements
-  const rawgId = game.rawgId || game.id;
+  // Achievements are Steam-only and still v1: keyed by the Steam app id that
+  // v2 search/detail gives us. Bookmarks saved before the migration only have
+  // a RAWG id, which v1 can still look up.
+  const steamAppId = game.steamAppId;
+  const legacyId   = !steamAppId && game.id == null ? game.rawgId : null;
+
+  if (!steamAppId && !legacyId) {
+    currentAchievements = [];
+    updateGameHeaderCount(0);
+    const content = document.getElementById('explorer-grid-wrap');
+    if (content) renderEmptyState(content, 'No achievements', 'This game isn\'t on Steam, so there is no achievement data for it.', Icons.trophy);
+    return;
+  }
+
   try {
     const steamId  = SteamID.get();
     const achSuffix = steamId ? `?steamId=${encodeURIComponent(steamId)}` : '';
-    const data = await apiFetch(`/games/${encodeURIComponent(rawgId)}/achievements${achSuffix}`);
+    const achPath = steamAppId
+      ? `/games/steam/${encodeURIComponent(steamAppId)}/achievements`
+      : `/games/${encodeURIComponent(legacyId)}/achievements`;
+    const data = await apiFetch(`${achPath}${achSuffix}`);
     currentAchievements = normalizeAchievements(data);
     updateGameHeaderCount(currentAchievements.length);
     renderAchievementGrid(currentAchievements, currentSort);
@@ -579,30 +593,13 @@ function renderGameHeader(game, achCount) {
   }
 
   // Game page link
-  const rawgId = game.rawgId || game.id;
-  const slug   = game.slug   || slugify(game.name || '');
-  if ((rawgId || slug) && !game.noPageLink) {
-    const params = new URLSearchParams();
-    // Use slug for human-friendly URL; fall back to id
-    if (slug) params.set('name', String(slug));
-    else params.set('name', String(rawgId));
+  const slug = game.slug || slugify(game.name || '');
+  if ((game.id != null || game.steamAppId != null || slug) && !game.noPageLink) {
     const link = document.createElement('a');
-    link.href = `game.html?${params}`;
+    link.href = GameData.href({ igdbId: game.id, steamAppId: game.steamAppId, slug, name: game.name });
     link.className = 'btn btn--sm';
     link.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6" transform="scale(-1,1) translate(-24,0)"/></svg>`;
     link.appendChild(document.createTextNode('Full Game Page'));
-    // Store screenshots before navigating to game.html
-    link.addEventListener('click', () => {
-      const shots = game.screenshots || game.short_screenshots || [];
-      if (rawgId != null && shots.length) {
-        try {
-          sessionStorage.setItem(
-            `game_screenshots_${rawgId}`,
-            JSON.stringify(shots)
-          );
-        } catch (_) { /* storage unavailable — fail silently */ }
-      }
-    });
     meta.insertBefore(link, meta.firstChild); // Full Game Page on the left, count pill on the right
   }
 
@@ -1580,7 +1577,7 @@ function initBookmarksBtn() {
         if (input) input.value = bm.name || '';
         if (clearBtn) clearBtn.classList.add('visible');
         // Trigger selection directly (we already have the game object)
-        selectGame({ rawgId: bm.rawgId, name: bm.name, slug: bm.slug, cover: bm.cover });
+        selectGame({ id: bm.id, steamAppId: bm.steamAppId, rawgId: bm.rawgId, name: bm.name, slug: bm.slug, cover: bm.cover });
       };
 
       item.addEventListener('click', choose);
