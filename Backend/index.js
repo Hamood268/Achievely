@@ -12,6 +12,8 @@ const profileRoutes = require("./api/Routes/profiles");
 const bannerRoutes = require("./api/Routes/banner");
 const imageProxyRoute = require("./api/Routes/imageProxy");
 
+const igdbRoutes = require('./api/Routes/igdbRoutes')
+
 // Middleware
 app.use(cors());
 app.use(express.json());
@@ -77,6 +79,10 @@ app.use('/api/v1', limiter)
 app.use("/api/v1", gameRoutes);
 app.use("/api/v1", profileRoutes);
 app.use("/api/v1", bannerRoutes);
+
+// v2 Endpoints
+app.use('/api/v2', limiter)
+app.use("/api/v2", igdbRoutes);
 
 // Wrong endpoint handler
 app.use("/api", (req, res) => {
