@@ -24,6 +24,13 @@ module.exports = {
         'HEROES_PLATOFRM': 'https://www.steamgriddb.com/api/v2/heroes/steam/'
     },
 
+    IGDB: {
+        'TOKEN': 'https://id.twitch.tv/oauth2/token',
+        'BASE': 'https://api.igdb.com/v4',
+        'GAMES': 'https://api.igdb.com/v4/games',
+        'IMAGES': 'https://images.igdb.com/igdb/image/upload'
+    },
+
     HTTP_STATUS: {
     OK: 200,
     CREATED: 201,
