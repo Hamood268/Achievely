@@ -8,9 +8,12 @@ const { getBanner, updateBanner, verifyAdminKey } = require("../Controllers/bann
 // open-source repo, so the exact comparison logic is public. Keeping the
 // attempt budget small (per IP) makes brute-forcing the key impractical
 // without punishing normal site traffic on the public GET route.
+// skipSuccessfulRequests: only rejected attempts (wrong key, bad payload) use
+// up the budget, so a legitimate admin session isn't locked out by normal use.
 const adminLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
+  skipSuccessfulRequests: true,
   standardHeaders: true,
   legacyHeaders: false,
   message: {

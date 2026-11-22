@@ -12,6 +12,8 @@ const VALID_PAGES = [
   "profile",
   "faq",
 ];
+
+const ACCEPTED_PAGES = [...VALID_PAGES, "all"];
 const VALID_COLORS = ["cyan", "green", "amber", "red", "purple"];
 const HEX_COLOR_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
@@ -126,23 +128,15 @@ const updateBanner = async (req, res) => {
         message: `'color' must be one of ${VALID_COLORS.join(", ")}, or a hex code like #ff8800.`,
       });
     }
-    if (!Array.isArray(pages) || !pages.every((p) => VALID_PAGES.includes(p))) {
+    if (!Array.isArray(pages) || !pages.every((p) => ACCEPTED_PAGES.includes(p))) {
       return res.status(400).json({
         code: 400,
         status: "Bad Request",
-        message: `'pages' must be an array made up of: ${VALID_PAGES.join(", ")}.`,
+        message: `'pages' must be an array made up of: ${ACCEPTED_PAGES.join(", ")}.`,
       });
     }
 
     let cleanExpiresAt = null;
-    if (enabled && cleanExpiresAt !== null && cleanExpiresAt <= Date.now()) {
-      return res.status(400).json({
-        code: 400,
-        status: "Bad Request",
-        message: "'expiresAt' is in the past. Pick a future time or clear it.",
-      });
-    }
-
     if (expiresAt !== null && expiresAt !== undefined && expiresAt !== "") {
       const ts = Number(expiresAt);
       if (!Number.isFinite(ts)) {
@@ -153,6 +147,14 @@ const updateBanner = async (req, res) => {
         });
       }
       cleanExpiresAt = ts;
+    }
+
+    if (enabled && cleanExpiresAt !== null && cleanExpiresAt <= Date.now()) {
+      return res.status(400).json({
+        code: 400,
+        status: "Bad Request",
+        message: "'expiresAt' is in the past. Pick a future time or clear it.",
+      });
     }
 
     const cleanLinkUrl = typeof linkUrl === "string" ? linkUrl.trim() : "";
