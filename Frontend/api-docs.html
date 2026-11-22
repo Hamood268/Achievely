@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Achievely — API Reference</title>
+<title>Achievely — API Reference (v2)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -325,12 +325,47 @@
     html{ scroll-behavior:auto; }
     .endpoint-card summary .chev{ transition:none; }
   }
+
+  /* ---------- version switch + deprecation ---------- */
+  body[data-ver="v2"] [data-ver="v1"], body[data-ver="v1"] [data-ver="v2"]{ display:none; }
+  .ver-switch{ display:flex; border:1px solid var(--panel-line); border-radius:999px; overflow:hidden; flex-shrink:0; }
+  .ver-switch button{
+    background:none; border:none; color:var(--ink-dim); cursor:pointer;
+    font-family:'JetBrains Mono', monospace; font-size:11.5px; font-weight:600; padding:6px 12px;
+    display:flex; align-items:center; gap:6px;
+  }
+  .ver-switch button em{ font-style:normal; font-size:9.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--ink-faint); }
+  .ver-switch button.on{ background:rgba(79,163,209,0.14); color:var(--ink); }
+  .ver-switch button.on em{ color:var(--rare); }
+  .ver-switch button[data-v="v1"].on{ background:rgba(209,113,95,0.14); }
+  .ver-switch button[data-v="v1"].on em{ color:var(--danger); }
+  .dep-note{
+    margin-top:30px; display:flex; gap:12px; align-items:flex-start; max-width:760px;
+    background:rgba(209,113,95,0.07); border:1px solid rgba(209,113,95,0.35); border-radius:10px; padding:14px 16px;
+  }
+  .dep-note strong{ color:var(--danger); font-family:'JetBrains Mono', monospace; font-size:11px; letter-spacing:.08em; text-transform:uppercase; display:block; margin-bottom:4px; }
+  .dep-note p{ font-size:13.5px; color:var(--ink-dim); line-height:1.6; }
+  .dep-note a{ color:var(--rare); }
+  .badge.cur{ color:var(--common); border-color:rgba(127,168,138,0.35); background:rgba(127,168,138,0.08); }
+  .badge.dep{ color:var(--danger); border-color:rgba(209,113,95,0.35); background:rgba(209,113,95,0.08); }
+  .mig{ margin-top:22px; max-width:760px; }
+  .mig table{ width:100%; border-collapse:collapse; }
+  .mig th{ text-align:left; font-family:'JetBrains Mono', monospace; font-size:10.5px; text-transform:uppercase; letter-spacing:.06em; color:var(--ink-faint); font-weight:500; padding:6px 10px; border-bottom:1px solid var(--panel-line); }
+  .mig td{ padding:8px 10px; border-bottom:1px solid var(--panel-line); font-size:12.5px; color:var(--ink-dim); vertical-align:top; }
+  .mig td:first-child, .mig td:nth-child(2){ font-family:'JetBrains Mono', monospace; color:var(--ink); white-space:nowrap; }
+  .mig tr:last-child td{ border-bottom:none; }
+  .tag-only{ font-family:'JetBrains Mono', monospace; font-size:9.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--danger); border:1px solid rgba(209,113,95,0.35); padding:2px 7px; border-radius:999px; flex-shrink:0; }
+  @media (max-width: 860px){ .ver-switch button em{ display:none; } }
 </style>
 </head>
-<body>
+<body data-ver="v2">
 
 <div class="rail">
   <div class="rail-title">ACHIEVELY <span class="tag">API REFERENCE</span></div>
+  <div class="ver-switch" role="tablist" aria-label="API version">
+    <button type="button" role="tab" data-v="v2" class="on">v2 <em>current</em></button>
+    <button type="button" role="tab" data-v="v1">v1 <em>deprecated</em></button>
+  </div>
   <div class="rail-search">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
     <input id="epSearch" type="text" placeholder="Filter endpoints…" autocomplete="off">
@@ -340,6 +375,7 @@
 
 <div class="shell">
   <nav class="toc">
+    <div data-ver="v1">
     <div class="group-label"><span class="swatch rare"></span>Profiles</div>
     <ul id="navProfiles">
       <li class="nav-item" data-key="get /users/:steamid/profile profile"><a href="#ep-profile"><span class="m">GET</span><span class="p">/users/:steamId/profile</span></a></li>
@@ -357,17 +393,23 @@
       <li class="nav-item" data-key="get /games/steam/:appid/achievements achievementsbyappid"><a href="#ep-achievements-appid"><span class="m">GET</span><span class="p">/games/steam/:appId/achievements</span></a></li>
       <li class="nav-item" data-key="get /games/:gameid gamespage"><a href="#ep-gamespage"><span class="m">GET</span><span class="p">/games/:gameId</span></a></li>
     </ul>
+      </div>
+    <div data-ver="v2" id="navV2"></div>
   </nav>
 
   <main>
-    <div class="hero">
-      <div class="eyebrow">API REFERENCE</div>
+    <div class="dep-note" data-ver="v1">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#d1715f" stroke-width="2" style="flex-shrink:0;margin-top:2px"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      <div><strong>v1 is deprecated</strong><p>The RAWG-backed v1 game endpoints are superseded by <a href="#v2">v2</a> (IGDB). They are no longer developed and new integrations should use v2. Profiles, the Steam-appId achievements route, the banner and the image proxy have no v2 equivalent yet and stay on <span class="mono">/api/v1</span> until they do.</p></div>
+    </div>
+    <div class="hero" data-ver="v1">
+      <div class="eyebrow">API REFERENCE · v1 · DEPRECATED</div>
       <h1>Everything the client can <span>ask the server for.</span></h1>
       <p>Ten routes across two resources. No auth headers, no API keys from the client — every lookup runs off a SteamID or an appId, cached behind Redis so repeat calls stay cheap.</p>
 
       <div class="base-url mono">
         <span>Base URL</span>
-        <code>https://achievely.onrender.com/api</code>
+        <code>https://achievely.onrender.com/api/v1</code>
       </div>
 
       <div class="notes">
@@ -377,6 +419,33 @@
       </div>
     </div>
 
+    <div class="hero" data-ver="v2" id="v2">
+      <div class="eyebrow">API REFERENCE · v2 · CURRENT</div>
+      <h1>Game data, <span>powered by IGDB.</span></h1>
+      <p>The current API. Search, discovery, calendar, game details, DLC and Steam cover lookups — all served from IGDB, with Steam store data layered on for prices and DLC. Use v2 for everything it covers.</p>
+      <div class="base-url mono"><span>Base URL</span><code>https://achievely.onrender.com/api/v2</code></div>
+      <div class="notes">
+        <div class="note"><div class="k">Auth</div><div class="v">None from the client. Provider keys live on the server.</div></div>
+        <div class="note"><div class="k">Format</div><div class="v">Plain JSON — arrays or objects, no <span class="mono">code</span>/<span class="mono">status</span> envelope. Errors are <span class="mono">{ "error": "…" }</span>.</div></div>
+        <div class="note"><div class="k">Rate limit</div><div class="v">100 requests / 15 min per IP. Over the limit → <span class="mono">429</span>.</div></div>
+        <div class="note"><div class="k">IDs</div><div class="v">Games are keyed by <strong>IGDB id</strong> (not RAWG) or by Steam appId where noted.</div></div>
+      </div>
+      <div class="mig">
+        <div class="block-label">Migrating from v1</div>
+        <table>
+          <tr><th>v1</th><th>v2</th><th>Notes</th></tr>
+          <tr><td>/search</td><td>/search</td><td>Returns a bare array; empty <span class="mono">q</span> → <span class="mono">[]</span>.</td></tr>
+          <tr><td>/trending</td><td>/trending</td><td>Ranked by IGDB popularity.</td></tr>
+          <tr><td>/recent-releases</td><td>/recent</td><td>Last 60 days, newest first.</td></tr>
+          <tr><td>/upcoming</td><td>/upcoming · /calendar</td><td>Feed by hype; month view moved to <span class="mono">/calendar</span>.</td></tr>
+          <tr><td>/games/:gameId</td><td>/games/:id</td><td>IGDB id instead of RAWG id. Also <span class="mono">/steam/:appid</span>.</td></tr>
+          <tr><td>/games/:id/achievements</td><td colspan="2">Not in v2 yet — keep using v1 (<span class="mono">/games/steam/:appId/achievements</span>).</td></tr>
+          <tr><td>/users/:steamId/*</td><td colspan="2">Not in v2 yet — keep using v1.</td></tr>
+        </table>
+      </div>
+    </div>
+    <div data-ver="v2" id="v2Root"></div>
+    <div data-ver="v1">
     <!-- ============ PROFILES ============ -->
     <section class="resource" id="profiles">
       <div class="resource-head"><span class="badge rare">Profiles</span></div>
@@ -831,38 +900,208 @@
       </details>
     </section>
 
+    </div>
     <footer>
       <span>ACHIEVELY / API-DOCS</span>
-      <span id="footRight">10 ROUTES · 2 RESOURCES</span>
+      <span id="footRight"></span>
     </footer>
   </main>
 </div>
 
 <script>
-  const search = document.getElementById('epSearch');
-  const navItems = Array.from(document.querySelectorAll('nav.toc li.nav-item'));
-  const cards = Array.from(document.querySelectorAll('.endpoint-card'));
-  const railCount = document.getElementById('railCount');
-  const total = cards.length;
+  /* ---------- v2 registry (rendered below) ---------- */
+  const CARD = `{
+  "id": 119133,
+  "slug": "elden-ring",
+  "name": "Elden Ring",
+  "releaseDate": "2022-02-25",
+  "releaseTimestamp": 1645747200,
+  "rating": 4.52,          // 0–5, from IGDB total_rating / 20
+  "score": 90,             // 0–100
+  "hypes": 12,
+  "ratingCount": 2100,
+  "steamAppId": 1245620,   // null if not on Steam
+  "background_image": "https://images.igdb.com/…/t_cover_big/….jpg",
+  "cover": { "small": "https://…", "big": "https://…", "big2x": "https://…" },
+  "genres": [{ "name": "Role-playing (RPG)" }],
+  "platforms": [{ "platform": { "name": "PC (Microsoft Windows)" } }]
+}`;
+  const LIST = `[\n  ${CARD.replace(/\n/g, '\n  ').replace(/(\/\/.*)/g, '$1')}\n]`;
+  const E = {
+    s200: '200 OK', s400: '400 Bad Request', s404: '404 Not Found', s429: '429 Too Many Requests', s502: '502 Bad Gateway'
+  };
+  const DLC_Q = [['limit', 'query', 'Items per page. Optional — default 30, max 100.'], ['offset', 'query', 'Items to skip. Optional — default 0.']];
+  const DLC_EX = `{
+  "source": "steam",          // "steam" first, "igdb" as fallback
+  "igdbId": 1942,
+  "steamAppId": 292030,
+  "total": 2,                 // total DLC available
+  "offset": 0,
+  "limit": 30,
+  "count": 2,                 // items in this page
+  "DLC": [
+    {
+      "appId": 355880,        // Steam rows
+      "type": "dlc",
+      "name": "Hearts of Stone",
+      "description": "…",
+      "image": "https://…",
+      "released": "13 Oct, 2015",
+      "price": { "current": "$9.99", "original": "$9.99", "discount": 0, "onSale": false }
+    }
+  ]
+}
+// IGDB fallback rows use: igdbId, type ("dlc" | "expansion" | "standalone_expansion"),
+// name, slug, description, image, releaseDate ("YYYY-MM-DD"), price: null`;
+  const DETAIL_EX = `{
+  /* …every field from the game card (id, slug, name, cover, steamAppId …) plus: */
+  "description": "…", "storyline": "…", "igdbUrl": "https://www.igdb.com/games/…",
+  "screenshots": [{ "thumb": "https://…", "full": "https://…" }],
+  "artworks": ["https://…"],
+  "themes": ["Fantasy"], "modes": ["Single player"], "perspectives": ["Third person"], "engines": [],
+  "developers": ["FromSoftware"], "publishers": ["Bandai Namco"],
+  "collection": null, "franchises": [], "alternativeNames": [],
+  "ageRatings": [{ "org": "ESRB", "rating": "M" }],
+  "releaseDates": [{ "date": "2022-02-25", "platform": "PC (Microsoft Windows)" }],
+  "stores":  [{ "url": "https://store.steampowered.com/app/1245620", "type": "steam" }],
+  "socials": [{ "url": "https://…", "type": "youtube" }],
+  "criticScore": 94, "criticCount": 80,
+  "status": null,
+  "videos": [{ "name": "Trailer", "url": "https://www.youtube.com/watch?v=…", "id": "…" }],
+  "similarGames": [{ "id": 119277, "name": "…", "slug": "…", "cover": "https://…" }],
 
-  search.addEventListener('input', () => {
-    const q = search.value.trim().toLowerCase();
+  /* added by the server */
+  "timeToBeat": { "rushed": 40.1, "normal": 58.2, "complete": 101.5, "submissions": 320 },  // hours, or null
+  "banner": "https://…",       // SteamGridDB hero → first IGDB artwork → null
+  "price": { "current": "$59.99", "original": "$59.99", "discount": 0, "onSale": false,
+             "editions": [{ "name": "Standard Edition", "price": "59.99" }] },
+  "hasDemo": false,
+  "metacritic": 94
+}
+// price may also be "Free", "Coming Soon" or null. DLC is NOT included — use /games/:id/dlc.`;
+
+  const V2 = [
+    { grp: 'Discovery', cls: 'rare', sub: 'Lists of games as lightweight cards. Main games, expansions, remakes and ports only; covers required.', items: [
+      { id: 'search', m: 'GET', p: '/search', sum: 'Search by name',
+        desc: 'Full-text search against IGDB, up to 20 results. A missing or blank query returns an empty array rather than an error.',
+        params: [['q', 'query', 'Search term. Required.']], st: ['s200', 's502'], ex: LIST },
+      { id: 'trending', m: 'GET', p: '/trending', sum: 'Most popular right now',
+        desc: 'Top of IGDB’s page-visit popularity ranking, rehydrated into cards in popularity order. Up to 30 results. No parameters.',
+        st: ['s200', 's502'], ex: LIST },
+      { id: 'recent', m: 'GET', p: '/recent', sum: 'Released in the last 60 days',
+        desc: 'Newest first, up to 20. Filtered to titles with some traction (hypes or ratings) so low-effort releases don’t flood the list. No parameters.',
+        st: ['s200', 's502'], ex: LIST },
+      { id: 'upcoming', m: 'GET', p: '/upcoming', sum: 'Most anticipated, not yet out',
+        desc: 'Unreleased games sorted by IGDB follower count (<span class="mono">hypes</span>), up to 20. No parameters.',
+        st: ['s200', 's502'], ex: LIST },
+      { id: 'calendar', m: 'GET', p: '/calendar', sum: 'Releases for one month',
+        desc: 'Every release in a calendar month (UTC), capped at the 12 most popular per day, sorted by date. Cached for 6 hours per month.',
+        params: [['year', 'query', 'Four-digit year. Required.'], ['month', 'query', '1–12. Required.']],
+        st: ['s200', 's400', 's502'], ex: LIST,
+        note: 'Missing <span class="mono">year</span> or <span class="mono">month</span> → <span class="mono">400 { "error": "year and month required" }</span>.' },
+    ]},
+    { grp: 'Games', cls: 'epic', sub: 'Full detail and DLC for a single game, keyed by IGDB id.', items: [
+      { id: 'game', m: 'GET', p: '/games/:id', sum: 'Full game detail',
+        desc: 'IGDB metadata enriched with Steam price, demo flag, Metacritic score, a hero banner and time-to-beat. DLC is a separate call to keep this one fast.',
+        params: [['id', 'path', 'IGDB game id. Required.']], st: ['s200', 's404', 's502'], ex: DETAIL_EX },
+      { id: 'game-dlc', m: 'GET', p: '/games/:id/dlc', sum: 'DLC & expansions',
+        desc: 'Steam is the primary source (same as prices); IGDB is the fallback when the game isn’t on Steam or the store can’t be read.',
+        params: [['id', 'path', 'IGDB game id. Required.'], ...DLC_Q], st: ['s200', 's400', 's404', 's502'], ex: DLC_EX },
+    ]},
+    { grp: 'Steam', cls: 'rare', sub: 'Look games up by Steam appId — built for linking a Steam library to IGDB data.', items: [
+      { id: 'steam-game', m: 'GET', p: '/steam/:appid', sum: 'Game detail by Steam appId',
+        desc: 'Resolves the appId to an IGDB game and returns the same payload as <span class="mono">/games/:id</span>.',
+        params: [['appid', 'path', 'Steam application id. Required.']], st: ['s200', 's404', 's502'],
+        ex: '// Identical to GET /games/:id — see above.' },
+      { id: 'steam-dlc', m: 'GET', p: '/steam/:appid/dlc', sum: 'DLC by Steam appId',
+        desc: 'Fast path when the frontend already has <span class="mono">steamAppId</span> from a details response — skips the IGDB lookup.',
+        params: [['appid', 'path', 'Steam application id. Required.'], ...DLC_Q], st: ['s200', 's400', 's404', 's502'], ex: DLC_EX },
+      { id: 'covers', m: 'POST', p: '/steam/covers', sum: 'Batch covers for a library',
+        desc: 'Resolves many Steam appIds to IGDB covers in one request (500 per upstream batch) instead of one request per game. Results are cached per appId — 7 days for hits, 1 day for misses — and only misses go to IGDB.',
+        body: '{ "appIds": [570, 730, 1245620] }',
+        st: ['s200', 's502'],
+        ex: `{
+  "570": {
+    "igdbId": 1372, "name": "Dota 2", "slug": "dota-2",
+    "cover": { "small": "https://…", "big": "https://…", "big2x": "https://…" }
+  },
+  "730": null          // no IGDB match
+}`,
+        note: 'Send <span class="mono">Content-Type: application/json</span>. Empty or missing <span class="mono">appIds</span> → <span class="mono">{}</span>.' },
+    ]},
+  ];
+
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const chip = k => `<span class="status-chip ${k[1] === '2' ? 's2' : k[1] === '4' ? 's4' : 's5'}">${E[k]}</span>`;
+  const tbl = (rows, label) => `<div class="block-label">${label}</div><table class="params"><tr><th>Name</th><th>Location</th><th>Description</th></tr>${rows.map(r =>
+    `<tr><td class="pname">${r[0]}</td><td><span class="ploc${r[1] === 'query' ? ' query' : ''}">${r[1]}</span></td><td>${r[2]}</td></tr>`).join('')}</table>`;
+
+  function epCard(e, cls) {
+    const path = e.params ? e.params.filter(p => p[1] === 'path') : [], query = e.params ? e.params.filter(p => p[1] === 'query') : [];
+    return `<details class="endpoint-card ${cls}" id="ep2-${e.id}">
+      <summary><span class="method-chip">${e.m}</span><span class="path">${e.p}</span>
+        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
+        <span class="summary-text">${e.sum}</span></summary>
+      <div class="endpoint-body"><p class="desc">${e.desc}</p>
+        ${path.length ? tbl(path, 'Path parameters') : ''}${query.length ? tbl(query, 'Query parameters') : ''}
+        ${e.body ? `<div class="block-label">Request body</div><pre class="code">${esc(e.body)}</pre>` : ''}
+        <div class="block-label">Responses</div>
+        <div class="status-row">${e.st.concat('s429').map(chip).join('')}</div>
+        <pre class="code">${esc(e.ex)}</pre>
+        ${e.note ? `<p class="desc" style="margin-top:-4px;">${e.note}</p>` : ''}
+      </div></details>`;
+  }
+
+  document.getElementById('v2Root').innerHTML = V2.map(g => `
+    <section class="resource" id="v2-${g.grp.toLowerCase()}">
+      <div class="resource-head"><span class="badge ${g.cls}">${g.grp}</span></div>
+      <h2>${g.grp}</h2><p class="sub">${g.sub}</p>
+      ${g.items.map(e => epCard(e, g.cls)).join('')}
+    </section>`).join('') + `
+    <section class="resource"><div class="callout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+      <p><strong>Error shape.</strong> <span class="mono">400</span> → <span class="mono">{ "error": "&lt;reason&gt;" }</span> · <span class="mono">404</span> → <span class="mono">{ "error": "Not found" }</span> · <span class="mono">502</span> → <span class="mono">{ "error": "Game data provider unavailable" }</span> · <span class="mono">429</span> uses the shared envelope <span class="mono">{ code, status, message }</span>. Only <span class="mono">/calendar</span> and <span class="mono">/steam/covers</span> are cached server-side today; every other route reads live from IGDB.</p></div></section>`;
+
+  document.getElementById('navV2').innerHTML = V2.map(g => `
+    <div class="group-label"><span class="swatch ${g.cls}"></span>${g.grp}</div>
+    <ul>${g.items.map(e => `<li class="nav-item" data-key="${(e.m + ' ' + e.p + ' ' + e.sum).toLowerCase()}"><a href="#ep2-${e.id}" data-open="ep2-${e.id}"><span class="m">${e.m}</span><span class="p">${e.p}</span></a></li>`).join('')}</ul>`).join('');
+
+  /* ---------- version switching + filtering ---------- */
+  const body = document.body, search = document.getElementById('epSearch'), railCount = document.getElementById('railCount');
+  const foot = document.getElementById('footRight');
+  const buttons = Array.from(document.querySelectorAll('.ver-switch button'));
+  const scope = () => Array.from(document.querySelectorAll(`[data-ver="${body.dataset.ver}"]:not(body)`));
+  const cardsOf = () => [...new Set(scope().flatMap(s => Array.from(s.querySelectorAll('.endpoint-card'))))];
+  const navsOf = () => [...new Set(scope().flatMap(s => Array.from(s.querySelectorAll('li.nav-item'))))];
+
+  function applyFilter() {
+    const q = search.value.trim().toLowerCase(), cards = cardsOf();
     let visible = 0;
+    cards.forEach(c => { const m = (c.id + ' ' + c.querySelector('.path').textContent).toLowerCase().includes(q); c.style.display = m ? '' : 'none'; if (m) visible++; });
+    navsOf().forEach(i => i.classList.toggle('hidden', !(i.dataset.key || '').includes(q)));
+    railCount.textContent = q ? `${visible} / ${cards.length} endpoints` : `${cards.length} endpoints`;
+  }
 
-    cards.forEach(card => {
-      const key = (card.id + ' ' + card.querySelector('.path').textContent).toLowerCase();
-      const match = key.includes(q);
-      card.style.display = match ? '' : 'none';
-      if (match) visible++;
-    });
+  function setVersion(v, push) {
+    body.dataset.ver = v;
+    buttons.forEach(b => { const on = b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+    document.title = `Achievely — API Reference (${v})`;
+    foot.textContent = v === 'v2' ? `${V2.reduce((n, g) => n + g.items.length, 0)} ROUTES · CURRENT` : '10 ROUTES · DEPRECATED';
+    if (push) history.replaceState(null, '', v === 'v1' ? '#v1' : location.pathname + location.search);
+    applyFilter();
+  }
 
-    navItems.forEach(item => {
-      const key = item.dataset.key || '';
-      item.classList.toggle('hidden', !key.includes(q));
-    });
-
-    railCount.textContent = q ? visible + ' / ' + total + ' endpoints' : total + ' endpoints';
+  buttons.forEach(b => b.addEventListener('click', () => { setVersion(b.dataset.v, true); window.scrollTo({ top: 0 }); }));
+  search.addEventListener('input', applyFilter);
+  document.getElementById('navV2').addEventListener('click', e => {
+    const a = e.target.closest('a[data-open]'); if (a) { const d = document.getElementById(a.dataset.open); if (d) d.open = true; }
   });
+
+  // Deep links: #v1 or a v1 anchor opens the deprecated reference; everything else is v2.
+  const h = location.hash.slice(1);
+  const v1Anchor = h && document.querySelector(`[data-ver="v1"] #${CSS.escape(h)}`);
+  setVersion(h === 'v1' || v1Anchor ? 'v1' : 'v2', false);
+  if (h && h !== 'v1') { const t = document.getElementById(h); if (t) { if (t.tagName === 'DETAILS') t.open = true; t.scrollIntoView(); } }
+
 </script>
 
 </body>
