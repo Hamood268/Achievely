@@ -6,7 +6,6 @@ const DLC_FETCH_CONCURRENCY = 6;
 const DLC_DEFAULT_LIMIT = 30;
 const DLC_MAX_LIMIT = 100;
 
-// Raw Steam storefront data for one app (null if not found / failed / timed out).
 async function fetchAppDetails(appId) {
   if (!appId) return null;
   try {
@@ -26,7 +25,6 @@ async function fetchAppDetails(appId) {
   }
 }
 
-// Same shape as v1: "Free" | "Coming Soon" | { current, original, discount, onSale, editions } | null
 function buildPrice(steamStore) {
   if (!steamStore) return null;
   if (steamStore.is_free) return "Free";
@@ -74,8 +72,6 @@ function buildDlcPrice(data) {
   return null;
 }
 
-// Steam DLC list for a base app, paginated so huge catalogues don't fire 200+ requests.
-// Returns null when the base app can't be read from Steam (caller should fall back).
 async function fetchSteamDLCs(appId, { limit = DLC_DEFAULT_LIMIT, offset = 0 } = {}) {
   const base = await fetchAppDetails(appId);
   if (!base) return null;

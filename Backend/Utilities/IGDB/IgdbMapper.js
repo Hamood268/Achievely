@@ -1,7 +1,6 @@
 const { IGDB } = require('../constants')
 const IMG = IGDB.IMAGES;
 
-// sizes: t_thumb, t_cover_small, t_cover_big, t_cover_big_2x, t_720p, t_1080p
 const img = (imageId, size = 't_cover_big') =>
   imageId ? `${IMG}/${size}/${imageId}.jpg` : null;
 
@@ -28,7 +27,6 @@ function classifyUrl(url) {
   return 'website';
 }
 
-// Steam appid from external_games. Primary: source id 1 = Steam
 function steamAppIdOf(g) {
   for (const e of g.external_games || []) {
     if (e?.external_game_source === 1 && e.uid) return Number(e.uid);
@@ -38,7 +36,6 @@ function steamAppIdOf(g) {
   return null;
 }
 
-// Light shape for lists/cards. Keeps RAWG-style keys so the frontend barely changes.
 function mapCard(g) {
   const cover = g.cover?.image_id;
   return {
@@ -63,7 +60,6 @@ function mapCard(g) {
   };
 }
 
-// Full shape for the game details page.
 function mapDetail(g) {
   const companies = Array.isArray(g.involved_companies) ? g.involved_companies : [];
 
@@ -108,11 +104,6 @@ function mapDetail(g) {
     criticCount: g.aggregated_rating_count || 0,
     franchises: names(g.franchises),
     status: g.game_status?.status || null,
-    videos: (g.videos || []).filter((v) => v?.video_id)
-      .map((v) => ({ name: v.name || 'Trailer', url: `https://www.youtube.com/watch?v=${v.video_id}`, id: v.video_id })),
-    similarGames: (g.similar_games || []).map((s) => ({
-      id: s.id, name: s.name, slug: s.slug || null, cover: img(s.cover?.image_id, 't_cover_big'),
-    })),
   };
 }
 
