@@ -12,7 +12,7 @@ const profileRoutes = require("./api/Routes/profiles");
 const bannerRoutes = require("./api/Routes/banner");
 const imageProxyRoute = require("./api/Routes/imageProxy");
 
-const igdbRoutes = require('./api/Routes/igdbRoutes')
+const igdbRoutes = require('./api/Routes/v2/igdbRoutes')
 
 // Middleware
 app.use(cors());
