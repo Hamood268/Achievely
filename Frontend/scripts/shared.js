@@ -270,10 +270,19 @@ const GameData = (() => {
 
     const seen = new Set();
     const stores = [];
+    const storeUrls = {};   // label -> first valid http(s) URL for that store
     (Array.isArray(g.stores) ? g.stores : []).forEach((s) => {
       const label = s && STORE_LABELS[s.type];
-      if (label && !seen.has(label)) { seen.add(label); stores.push(label); }
+      if (!label) return;
+      if (!seen.has(label)) { seen.add(label); stores.push(label); }
+      if (!storeUrls[label] && typeof s.url === 'string' && /^https?:\/\//i.test(s.url.trim())) {
+        storeUrls[label] = s.url.trim();
+      }
     });
+    // Steam page is derivable from the app id when IGDB didn't list a URL
+    if (seen.has('Steam') && !storeUrls.Steam && c.steamAppId != null) {
+      storeUrls.Steam = `https://store.steampowered.com/app/${encodeURIComponent(c.steamAppId)}`;
+    }
 
     return {
       ...c,
@@ -284,6 +293,7 @@ const GameData = (() => {
       developers: nameList(g.developers),
       publishers: nameList(g.publishers),
       stores,
+      storeUrls,
       storeLinks: Array.isArray(g.stores) ? g.stores : [],
       latest_update: toDate(g.updatedAt),
     };
