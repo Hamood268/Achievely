@@ -144,6 +144,92 @@ const GameData = (() => {
     return String(v).split('T')[0];
   };
 
+  /* ── Game type (Game, Edition, DLC, Bundle …) ──
+     Read from whatever the API sends (IGDB `game_type`: a numeric enum, a
+     snake_case key, or an { id, type } object). When the API sends nothing,
+     fall back to cues in the title so the label is still useful. */
+  const TYPE_BY_ID = {
+    0: 'Game', 1: 'DLC', 2: 'Expansion', 3: 'Bundle', 4: 'Standalone Expansion',
+    5: 'Mod', 6: 'Episode', 7: 'Season', 8: 'Remake', 9: 'Remaster',
+    10: 'Expanded Game', 11: 'Port', 12: 'Fork', 13: 'Pack', 14: 'Update',
+  };
+  const TYPE_BY_KEY = {
+    main_game: 'Game', game: 'Game', dlc: 'DLC', dlc_addon: 'DLC', addon: 'DLC',
+    expansion: 'Expansion', standalone_expansion: 'Standalone Expansion',
+    bundle: 'Bundle', mod: 'Mod', episode: 'Episode', season: 'Season',
+    remake: 'Remake', remaster: 'Remaster', expanded_game: 'Expanded Game',
+    port: 'Port', fork: 'Fork', pack: 'Pack', update: 'Update', edition: 'Edition',
+  };
+
+  function typeLabel(g) {
+    if (!g || typeof g !== 'object') return 'Game';
+    let raw = g.gameType != null ? g.gameType
+            : g.game_type != null ? g.game_type
+            : g.category != null ? g.category
+            : g.type;
+    if (raw && typeof raw === 'object') raw = raw.type != null ? raw.type : (raw.name != null ? raw.name : raw.id);
+
+    let label = null;
+    if (typeof raw === 'number' || /^\d+$/.test(String(raw == null ? '' : raw))) {
+      label = TYPE_BY_ID[Number(raw)] || null;
+    } else if (raw) {
+      label = TYPE_BY_KEY[String(raw).trim().toLowerCase().replace(/[\s-]+/g, '_')] || null;
+    }
+
+    const name = String(g.name || '');
+    // IGDB files most editions under "main game" / "expanded game", so the
+    // title is the better signal there.
+    if (!label || label === 'Game' || label === 'Expanded Game') {
+      if (/\b(edition|goty|game of the year|definitive|deluxe|ultimate|collector'?s|anniversary|armored)\b/i.test(name)) return 'Edition';
+    }
+    if (!label) {
+      if (/\bdlc\b|\bseason pass\b/i.test(name)) return 'DLC';
+      if (/\b(bundle|collection|trilogy|compilation|double pack)\b/i.test(name)) return 'Bundle';
+      if (/\b(remastered|remaster)\b/i.test(name)) return 'Remaster';
+      if (/\bremake\b/i.test(name)) return 'Remake';
+    }
+    return label || 'Game';
+  }
+
+  /* ── Slug → ids lookup ──
+     Game URLs only expose the readable name (game.html?name=dead-cells).
+     The IGDB / Steam ids that used to ride along in the query string are
+     remembered here instead, so opening a game from the site is still an
+     exact lookup rather than a search. A link opened cold (shared, typed)
+     with only a name falls back to search on the game page. */
+  const SLUG_KEY = 'achievely_slug_map';
+  const SLUG_MAX = 500;
+  let slugMap = null;
+  let slugTimer = null;
+
+  function loadSlugMap() {
+    if (slugMap) return slugMap;
+    try { slugMap = JSON.parse(localStorage.getItem(SLUG_KEY) || '{}') || {}; }
+    catch (_) { slugMap = {}; }
+    return slugMap;
+  }
+
+  function rememberGame(slug, igdbId, steamAppId) {
+    if (!slug || (igdbId == null && steamAppId == null)) return;
+    const map = loadSlugMap();
+    const next = [igdbId != null ? Number(igdbId) : null, steamAppId != null ? Number(steamAppId) : null];
+    const cur = map[slug];
+    if (cur && cur[0] === next[0] && cur[1] === next[1]) return;
+    delete map[slug];                 // re-insert so the newest entries sit last
+    map[slug] = next;
+    const keys = Object.keys(map);
+    if (keys.length > SLUG_MAX) keys.slice(0, keys.length - SLUG_MAX).forEach((k) => delete map[k]);
+    clearTimeout(slugTimer);          // one write per burst of cards, not one per card
+    slugTimer = setTimeout(() => {
+      try { localStorage.setItem(SLUG_KEY, JSON.stringify(map)); } catch (_) {}
+    }, 250);
+  }
+
+  function lookupGame(slug) {
+    const hit = slug ? loadSlugMap()[slug] : null;
+    return hit ? { igdbId: hit[0], steamAppId: hit[1] } : null;
+  }
+
   function card(g) {
     if (!g || typeof g !== 'object') return null;
     if (g.__adapted) return g;
@@ -168,6 +254,7 @@ const GameData = (() => {
       platforms: platformList(g.platforms),
       released,
       release_date: released,
+      typeLabel: typeLabel(g),
     };
   }
 
@@ -203,19 +290,24 @@ const GameData = (() => {
   }
 
   /* Link to the game page. Pass { igdbId, steamAppId, slug, name }.
-     igdb  -> /games/:id        (canonical)
-     steam -> /steam/:appid     (Steam-library games that have no IGDB id yet)
-     name  -> readable slug; on its own it is resolved through search (old links) */
+     The public URL is just the readable name: game.html?name=<slug>.
+     The ids are kept in a local lookup (see rememberGame) so the page can
+     still open the exact game. ?igdb= / ?steam= are still ACCEPTED by the
+     game page for old links, but are no longer generated. */
   function href(g) {
+    const slug = (g && g.slug) || slugify(g && g.name);
+    if (slug) {
+      rememberGame(slug, g && g.igdbId, g && g.steamAppId);
+      return `game.html?name=${encodeURIComponent(slug)}`;
+    }
+    // No name to show — ids are the only way to reach it
     const p = new URLSearchParams();
     if (g && g.igdbId != null) p.set('igdb', String(g.igdbId));
     else if (g && g.steamAppId != null) p.set('steam', String(g.steamAppId));
-    const slug = (g && g.slug) || slugify(g && g.name);
-    if (slug) p.set('name', slug);
     return `game.html?${p}`;
   }
 
-  return { card, list, detail, href, slugify, STORE_LABELS };
+  return { card, list, detail, href, slugify, typeLabel, rememberGame, lookupGame, STORE_LABELS };
 })();
 window.GameData = GameData;
 
@@ -1050,9 +1142,14 @@ window.renderEmptyState = renderEmptyState;
   const TAP_THRESHOLD  = 8;    // px of total movement before a touch is NOT a tap
   const FRICTION       = 0.92; // momentum decay per rAF
 
+  // Tracked in memory, NOT with a data-attribute: profile.js snapshots #profile-view's
+  // innerHTML and later restores it, which re-creates the tracks. An attribute copied
+  // into that snapshot made the fresh tracks look "already bound" while having no listeners.
+  const bound = new WeakSet();
+
   function bindTrack(track) {
-    if (track.dataset.dragBound) return;
-    track.dataset.dragBound = '1';
+    if (bound.has(track)) return;
+    bound.add(track);
 
     /* ── shared momentum state ── */
     let rafId = null;
@@ -1151,11 +1248,18 @@ window.renderEmptyState = renderEmptyState;
        MOUSE WHEEL → horizontal scroll
     ════════════════════════════════════════ */
     track.addEventListener('wheel', (e) => {
-      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; // already horizontal
-      if (track.scrollWidth <= track.clientWidth) return;   // nothing to scroll
+      if (e.ctrlKey) return;                                 // pinch-zoom
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;   // already horizontal (native)
+      const max = track.scrollWidth - track.clientWidth;
+      if (max <= 1) return;                                  // nothing to scroll
+      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY; // line mode (Firefox)
+      // at the ends, let the page scroll instead of trapping the wheel
+      if ((dy < 0 && track.scrollLeft <= 0) || (dy > 0 && track.scrollLeft >= max - 1)) return;
       e.preventDefault();
       stopMomentum();
-      track.scrollLeft += e.deltaY * 1.5;
+      // 'instant' beats the CSS scroll-behavior:smooth, which otherwise restarts
+      // its animation on every wheel tick and leaves the row barely moving
+      track.scrollTo({ left: track.scrollLeft + dy * 1.5, behavior: 'instant' });
     }, { passive: false });
 
     /* ════════════════════════════════════════
