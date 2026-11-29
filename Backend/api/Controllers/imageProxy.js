@@ -63,6 +63,7 @@ function isAllowedHost(host) {
   host = host.toLowerCase();
   return (
     host === "steamcdn-a.akamaihd.net" ||
+    host === "shared.fastly.steamstatic.com" ||
     host === "media.rawg.io" ||
     host === "cdn2.steamgriddb.com" ||
     host === "steamgriddb.com" ||
