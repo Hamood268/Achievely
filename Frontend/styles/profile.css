@@ -901,7 +901,9 @@
   min-width: 0;
   margin: 0 auto;
   align-items: flex-start;
-  touch-action: pan-x;
+  /* pan-x alone blocked vertical swipes that start on a row, so the page couldn't scroll */
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
   cursor: grab;
   /* ensure the whole track area is a drag target — children don't block it */
   -webkit-user-select: none;
@@ -1564,4 +1566,30 @@
   gap: var(--sp-sm);
   justify-content: center;
   width: 100%;
+}
+
+/* ── Export-stats button on game cards ── */
+.profile-game-card__export {
+  position: absolute;
+  top: 7px; left: 7px;
+  z-index: 3;
+  display: flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(0,212,255,0.35);
+  background: rgba(5,13,26,0.72);
+  color: var(--cyan);
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(-3px);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  transition: opacity var(--t-fast), transform var(--t-fast), background var(--t-fast);
+}
+.profile-game-card:hover .profile-game-card__export,
+.profile-game-card__export:focus-visible { opacity: 1; transform: none; }
+.profile-game-card__export:hover { background: rgba(0,212,255,0.22); }
+@media (hover: none) {
+  .profile-game-card__export { opacity: 0.9; transform: none; }
 }
