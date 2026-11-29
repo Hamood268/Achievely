@@ -35,14 +35,24 @@ No account creation. No data stored on any server. Just your Steam data, beautif
 ### 🔍 Game Library
 Browse thousands of games without needing a SteamID. Trending titles, recent releases, upcoming releases and a precise search bar — all powered by live data.
 
+Every search result is labeled by type (Game, Edition, Remake, Remaster, Expansion and more), and you can filter the results by type with one click.
+
+### 📅 Release Calendar
+See which games launch on which day, month by month, and keep track of the ones you're most excited for.
+
 ### 👤 Profile Dashboard
 Connect your SteamID to unlock your personal dashboard. See your overall completion rate, recently played games, 100% completed titles.
 
 ### 🎮 Game Detail Page
 Every game gets a full achievement breakdown — locked, unlocked, hidden, global rarity percentages, and rarity labels from Common all the way to Ultra Rare. Filter by completion status or sort by rarity, unlock date, or name.
 
+Around the achievements you get the full game picture: platforms, time to beat (rushed, normal, completionist), screenshots, DLC and expansions, store pricing with every edition. The store buttons link straight to the game's page on that store.
+
 ### 🔥 Achievement Hunt
 The grind page. Every incomplete achievement across your entire library in one feed. Filter by rarity, sort by easiest or rarest, and get to work. Filter by rarity, sort by easiest or rarest first, and sit down and get to work.
+
+### 🖼️ Export & Share
+Turn your progress into something you can share. Export a game's achievements as an image, plain text or a to-do list, with filters and styles to match. You can also export your profile stats (total playtime, owned games, top 3 played) and single-game stats as images.
 
 ### 🔖 Bookmarks
 Bookmark any game directly from the library. Access your bookmarked games instantly and jump straight into their achievement list from a single click.
@@ -66,11 +76,15 @@ Bookmark any game directly from the library. Access your bookmarked games instan
 |-------|-----------|
 | Frontend | Vanilla HTML, CSS, JavaScript |
 | Backend | Node.js + Express |
-| Game Database | RAWG API |
+| Game Database | IGDB API |
 | Achievements + User Data | Steam Web API |
+| Prices, Editions + DLC | Steam Store API |
+| Covers + Banners | SteamGridDB |
 | Cache | Redis via Upstash |
 | History + Preferences | LocalStorage |
 | Hosting | Render |
+
+📖 Full documentation lives at `/docs`, and the public API reference (v1 and v2) at `/api-docs`.
 
 ---
 
@@ -90,4 +104,4 @@ Achievely is an open sourced project built by a backend developer who wanted a c
 
 ---
 
-<p align="center">Built with 💛 and way too many Steam hours</p>
+<p align="center">Built with 💛</p>
