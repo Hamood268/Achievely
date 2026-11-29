@@ -661,6 +661,12 @@ const gameSearch = async (req, res) => {
   }
 };
 
+const ACHIEVEMENT_ICON_BASE =
+  "https://shared.fastly.steamstatic.com/community_assets/images/apps";
+
+const achievementIconUrl = (appId, file) =>
+  file ? `${ACHIEVEMENT_ICON_BASE}/${appId}/${file}` : null;
+
 // Shared logic for both achievement endpoints
 async function buildAchievementsPayload(appId, steamId) {
   const steam_params = new URLSearchParams({
@@ -746,8 +752,8 @@ async function buildAchievementsPayload(appId, steamId) {
         unlocked_at: steamId
           ? (unlocktimeMap[achievement.internal_name] ?? null)
           : null,
-        icon: `https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/${appId}/${achievement.icon}`,
-        iconIncomplete: `https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/${appId}/${achievement.icon_gray}`,
+        icon: achievementIconUrl(appId, achievement.icon),
+        iconIncomplete: achievementIconUrl(appId, achievement.icon_gray),
         completed: steamId
           ? (playerMap[achievement.internal_name] ?? false)
           : null,
