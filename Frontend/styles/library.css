@@ -442,6 +442,22 @@
   overflow: hidden;
 }
 
+/* Entry type in search results: Game / Edition / DLC / Bundle … */
+.game-card__type {
+  align-self: flex-start;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: var(--r-pill);
+  color: var(--cyan);
+  background: rgba(0,212,255,0.12);
+  border: 1px solid rgba(0,212,255,0.3);
+}
+
 .game-card__meta {
   font-family: var(--font-mono);
   font-size: 10px;

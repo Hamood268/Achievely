@@ -500,6 +500,14 @@ function buildGameCard(game, mode = 'scroll', priority = false) {
   overlay.className = 'game-card__overlay';
   overlay.setAttribute('aria-hidden', 'true');
 
+  // Search results: say what each entry is (Game, Edition, DLC, Bundle …)
+  if (mode === 'grid') {
+    const typeEl = document.createElement('div');
+    typeEl.className = 'game-card__type';
+    typeEl.textContent = game.typeLabel || GameData.typeLabel(game);
+    overlay.appendChild(typeEl);
+  }
+
   const nameEl = document.createElement('div');
   nameEl.className = 'game-card__name';
   nameEl.textContent = game.name || 'Unknown Game';
