@@ -78,3 +78,28 @@ V1.1 focuses on visual polish and profile depth. SteamGridDB integration transfo
 ### Bug Fixes
 
 - Fixed some bugs with mobile UI
+
+---
+
+## [2.0.0] — 2026-11-30
+
+### New
+
+- Achievely now runs on IGDB instead of RAWG (old provider)
+- Game page: More metadata for games
+- Game page: Store buttons (Steam, PlayStation Store, Epic Games, GOG, Xbox and more) now open the game's page on that store
+- Search: every result now shows its type (Game, Edition, DLC, Bundle, Expansion, Remake, Remaster...)
+- Search: new filter by type, with a count on each button
+- Profile stats image: export your total playtime, owned games and top 3 played as an image
+- Game stats image: export a single game's achievements, playtime and last played as an image
+- New API v2 endpoints in the API documentation
+
+### Optimizations
+
+- Game pages load more smoothly
+- Search is more optimized
+
+### Bug Fixes
+
+- Fixed games with no price yet showing "Free to Play"
+and More
