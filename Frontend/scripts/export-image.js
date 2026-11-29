@@ -1300,12 +1300,18 @@
     const topY = 150, bottom = SH - SPAD - 40;
     if (!S.portrait) {
       const lw = 560, g12 = 12, ph = Math.floor((bottom - topY - g12 * 2) / 3);
-      panels.forEach((p, i) => drawPanel(p, SPAD, topY + i * (ph + g12), lw, ph));
+      // Panel size stays fixed; the stack is centred against the Top Played card
+      const stackH = panels.length * ph + (panels.length - 1) * g12;
+      const y0 = topY + Math.max(0, Math.round((bottom - topY - stackH) / 2));
+      panels.forEach((p, i) => drawPanel(p, SPAD, y0 + i * (ph + g12), lw, ph));
       const rx = SPAD + lw + 32;
       drawTopPlayed(ctx, rx, topY, SW - SPAD - rx, bottom - topY, top, covers, accent, accentCss, blur);
     } else if (S.key === 'square') {
       const g = 20, pw = Math.floor((SW - SPAD * 2 - g * 2) / 3), ph = 170;
-      panels.forEach((p, i) => drawPanel(p, SPAD + i * (pw + g), topY, pw, ph));
+      // panels keep their 3-column width; the row is centred horizontally
+      const rowW = panels.length * pw + (panels.length - 1) * g;
+      const x0 = SPAD + Math.max(0, Math.round((SW - SPAD * 2 - rowW) / 2));
+      panels.forEach((p, i) => drawPanel(p, x0 + i * (pw + g), topY, pw, ph));
       const ty = topY + ph + 24;
       drawTopPlayed(ctx, SPAD, ty, SW - SPAD * 2, bottom - ty, top, covers, accent, accentCss, blur);
     } else {
