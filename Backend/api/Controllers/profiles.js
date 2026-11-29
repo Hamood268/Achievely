@@ -7,6 +7,32 @@ const COVER_RESOLUTION_CONCURRENCY = 8;
 const DEFAULT_PAGE_SIZE = 30;
 const MAX_PAGE_SIZE = 50;
 
+async function loadOwnedRaw(steamId) {
+  const cacheKey = `ownedGames:raw:${steamId}`;
+  const cached = await redis.get(cacheKey);
+  if (cached) return cached;
+
+  const params = new URLSearchParams({
+    key: process.env.STEAM_KEY,
+    steamid: steamId,
+    include_appinfo: 1,
+    include_played_free_games: 1,
+  });
+
+  const owned_gamesRes = await fetch(`${STEAM.OWNED_GAMES}?${params}`);
+  const data = await owned_gamesRes.json();
+  const owned_games = data.response;
+
+  if (!owned_games || !owned_games.games || owned_games.game_count === 0) return [];
+
+  const sortedGames = [...owned_games.games].sort(
+    (a, b) => (b.playtime_forever || 0) - (a.playtime_forever || 0),
+  );
+
+  await redis.set(cacheKey, sortedGames, { ex: 1800 });
+  return sortedGames;
+}
+
 const profiles = async (req, res) => {
   try {
     const { steamId } = req.params;
@@ -192,40 +218,19 @@ const profile_ownedgames = async (req, res) => {
     if (!Number.isInteger(limit) || limit < 1) limit = DEFAULT_PAGE_SIZE;
     limit = Math.min(limit, MAX_PAGE_SIZE);
 
+    const sortedGames = await loadOwnedRaw(steamId);
 
-    const cacheKey = `ownedGames:raw:${steamId}`;
-    let sortedGames = await redis.get(cacheKey);
-
-    if (!sortedGames) {
-      const params = new URLSearchParams({
-        key: process.env.STEAM_KEY,
-        steamid: steamId,
-        include_appinfo: 1,
-        include_played_free_games: 1,
+    if (!sortedGames.length) {
+      return res.status(200).json({
+        code: 200,
+        status: "OK",
+        count: 0,
+        totalPlaytimeMinutes: 0,
+        page,
+        limit,
+        totalPages: 0,
+        profile: { games: [] },
       });
-
-      const owned_gamesRes = await fetch(`${STEAM.OWNED_GAMES}?${params}`);
-      const data = await owned_gamesRes.json();
-      const owned_games = data.response;
-
-      if (!owned_games.games || owned_games.game_count === 0) {
-        return res.status(200).json({
-          code: 200,
-          status: "OK",
-          count: 0,
-          totalPlaytimeMinutes: 0,
-          page,
-          limit,
-          totalPages: 0,
-          profile: { games: [] },
-        });
-      }
-
-      sortedGames = [...owned_games.games].sort(
-        (a, b) => (b.playtime_forever || 0) - (a.playtime_forever || 0),
-      );
-
-      await redis.set(cacheKey, sortedGames, { ex: 1800 });
     }
 
     const totalCount = sortedGames.length;
@@ -276,8 +281,58 @@ const profile_ownedgames = async (req, res) => {
   }
 };
 
+
+const profile_game = async (req, res) => {
+  try {
+    const { steamId, appId } = req.params;
+    const id = Number(appId);
+
+    if (!steamId || !Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({
+        code: 400,
+        status: "Bad Request",
+        message: "A valid steamId and appId are required.",
+      });
+    }
+
+    const owned = await loadOwnedRaw(steamId);
+    const game = owned.find((g) => g.appid === id);
+
+    if (!game) {
+      return res.status(404).json({
+        code: 404,
+        status: "Not Found",
+        message:
+          "This account doesn't own that game, or its game library is private.",
+      });
+    }
+
+    return res.status(200).json({
+      code: 200,
+      status: "OK",
+      game: {
+        gameId: game.appid,
+        name: game.name,
+        playtime: game.playtime_forever || 0,
+        playtime_2weeks: game.playtime_2weeks || 0,
+        last_played: game.rtime_last_played || null,
+      },
+    });
+  } catch (error) {
+    console.log("Error fetching single owned game", error);
+
+    return res.status(500).json({
+      code: 500,
+      status: "Internal Server Error",
+      message:
+        "An Error happened while fetching player game data. Please Try again later...",
+    });
+  }
+};
+
 module.exports = {
   profiles,
   profile_lastplayed,
   profile_ownedgames,
+  profile_game,
 };
