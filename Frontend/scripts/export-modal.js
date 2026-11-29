@@ -27,11 +27,13 @@
 .xm__tabs{display:flex;gap:4px;padding:4px;border-radius:var(--r-pill);background:rgba(255,255,255,.05);border:1px solid var(--cyan-border);align-self:flex-start}
 .xm__tab{padding:7px 18px;border:none;border-radius:var(--r-pill);background:transparent;color:var(--text-secondary);font:600 13px var(--font-body);cursor:pointer;transition:background var(--t-fast),color var(--t-fast)}
 .xm__tab[aria-selected="true"]{background:rgba(0,212,255,.22);color:var(--cyan)}
-.xm__pane{display:flex;flex-direction:column;gap:var(--sp-md);min-height:0;overflow:auto;scrollbar-width:none;-ms-overflow-style:none}
+.xm__head,.xm__tabs{flex-shrink:0}
+.xm__pane{display:flex;flex-direction:column;gap:var(--sp-md);flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:none;-ms-overflow-style:none}
+.xm__pane>*{flex-shrink:0}
 .xm__pane::-webkit-scrollbar{display:none;width:0;height:0}
 .xm,.xm *{scrollbar-width:none;-ms-overflow-style:none}
 .xm *::-webkit-scrollbar{display:none;width:0;height:0}
-.xm__pane[hidden]{display:none}
+.xm__pane[hidden],.xm__group[hidden]{display:none}
 .xm__group{display:flex;flex-direction:column;gap:var(--sp-sm)}
 .xm__label{font:600 11px var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted)}
 .xm__opts{display:flex;flex-wrap:wrap;gap:var(--sp-sm) var(--sp-lg)}
@@ -49,7 +51,17 @@
 .xm__select{height:38px;padding:0 12px;border-radius:var(--r-md);border:1px solid var(--cyan-border);background:rgba(5,13,26,.8);color:var(--text-primary);font:500 13px var(--font-body);outline:none}
 .xm__select:focus{border-color:var(--cyan)}
 .xm__text{width:100%;min-height:150px;box-sizing:border-box;resize:vertical;padding:12px 14px;background:rgba(5,13,26,.8);border:1px solid var(--cyan-border);border-radius:var(--r-md);color:var(--text-primary);font:12.5px/1.6 var(--font-mono);white-space:pre;overflow:auto;outline:none}
+.xm-color{display:inline-flex;align-items:center;gap:8px;transition:opacity var(--t-fast)}
+.xm-color.is-off{opacity:.4;pointer-events:none}
+.xm-color input[type=color]{width:38px;height:38px;padding:3px;box-sizing:border-box;border-radius:var(--r-md);border:1px solid var(--cyan-border);background:rgba(5,13,26,.8);cursor:pointer}
+.xm__hex{width:104px;font-family:var(--font-mono);text-transform:uppercase;box-sizing:border-box}
+.xm__hex.is-invalid{border-color:#ff6b6b}
 .xm__note{font-size:12px;color:var(--text-muted);margin:0}
+.xm__seg{display:flex;gap:4px;padding:4px;border-radius:var(--r-pill);background:rgba(255,255,255,.05);border:1px solid var(--cyan-border);align-self:flex-start}
+.xm__seg button{padding:6px 14px;border:none;border-radius:var(--r-pill);background:transparent;color:var(--text-secondary);font:600 12px var(--font-mono);letter-spacing:.04em;cursor:pointer;transition:background var(--t-fast),color var(--t-fast)}
+.xm__seg button[aria-pressed="true"]{background:rgba(0,212,255,.22);color:var(--cyan)}
+.xm__seg button:disabled{opacity:.5;cursor:progress}
+.xm__preview.is-portrait{width:auto;max-width:100%;height:min(46dvh,460px);align-self:center}
 .xm__preview{width:100%;aspect-ratio:16/9;border-radius:var(--r-md);border:1px solid var(--cyan-border);background:rgba(5,13,26,.8);display:block;object-fit:contain}
 .xm__actions{display:flex;flex-wrap:wrap;gap:var(--sp-sm);justify-content:flex-end}
 .xm__btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 18px;border-radius:var(--r-pill);border:1px solid var(--cyan-border);background:rgba(13,30,53,.7);color:var(--text-secondary);font:600 13px var(--font-body);cursor:pointer;transition:border-color var(--t-fast),color var(--t-fast),background var(--t-fast)}
@@ -105,6 +117,264 @@
   const EXP = '<em class="xm-tag">experimental</em>';
 
   let ctl = null; // set once the modal DOM exists
+  let styled = false;
+  function ensureStyle() {
+    if (styled) return;
+    styled = true;
+    const st = document.createElement('style');
+    st.textContent = CSS;
+    document.head.appendChild(st);
+  }
+
+  /* ============================================================
+     STATS MODAL — image-only export for the profile stats card and
+     the single-game stats card.
+
+     AchievelyExportModal.openStats({
+       kind: 'profile' | 'game',
+       title, subtitle, filename,
+       getData(),   // profile: { username, avatar, totalPlaytimeMin, ownedCount, mostPlayed:{name,cover,minutes} }
+                    // game:    { gameName, cover, banner, achieved, total, playtimeMin, lastPlayed, username, avatar }
+     }, triggerEl)
+     ============================================================ */
+  const ID_KEY = 'achievely_export_identity';
+  const COLOR_KEY = 'achievely_export_color';
+  /* '#abc' / 'abc' / '#aabbcc' -> '#aabbcc' (or null) */
+  const normHex = v => {
+    const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(v || '').trim());
+    if (!m) return null;
+    const h = m[1].length === 3 ? m[1].replace(/./g, c => c + c) : m[1];
+    return '#' + h.toLowerCase();
+  };
+  let sCtl = null;
+
+  /* ── image size (16:9 default, 1:1, 9:16) — remembered, shared by every export ── */
+  const SIZE_KEY = 'achievely_export_size';
+  const SIZE_OPTS = [['landscape', '16:9', 16 / 9], ['square', '1:1', 1], ['story', '9:16', 9 / 16]];
+  const sizeBtns = id => `<div class="xm__group"><div class="xm__label">Size</div><div class="xm__seg" id="${id}" role="group" aria-label="Image size">${
+    SIZE_OPTS.map(([k, l]) => `<button type="button" data-size="${k}" aria-pressed="false">${l}</button>`).join('')}</div></div>`;
+  function savedSize() {
+    let v = 'landscape';
+    try { v = localStorage.getItem(SIZE_KEY) || v; } catch (_) {}
+    return SIZE_OPTS.some(s => s[0] === v) ? v : 'landscape';
+  }
+  function saveSize(v) { try { localStorage.setItem(SIZE_KEY, v); } catch (_) {} }
+  /* wire a segmented size picker; returns { get, set } */
+  function sizePicker(seg, onChange) {
+    let cur = savedSize();
+    const paint = () => seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.size === cur)));
+    seg.addEventListener('click', e => {
+      const b = e.target.closest('button[data-size]');
+      if (!b || b.dataset.size === cur) return;
+      cur = b.dataset.size; saveSize(cur); paint(); onChange(cur);
+    });
+    paint();
+    return { get: () => cur, set: v => { cur = v; paint(); } };
+  }
+  function sizeInfo(k) { return SIZE_OPTS.find(s => s[0] === k) || SIZE_OPTS[0]; }
+  function fitPreview(img, k) {
+    img.classList.toggle('is-portrait', k !== 'landscape');
+    img.style.aspectRatio = String(sizeInfo(k)[2]);
+  }
+
+  function statsModal() {
+    if (sCtl) return sCtl;
+    ensureStyle();
+    const root = document.createElement('div');
+    root.className = 'xm'; root.id = 'xms'; root.hidden = true;
+    root.innerHTML = `
+<div class="xm__dialog" role="dialog" aria-modal="true" aria-labelledby="xms-title">
+  <div class="xm__head">
+    <div><h2 class="xm__title" id="xms-title">Export Stats</h2><div class="xm__count" id="xms-sub"></div></div>
+    <button type="button" class="xm__close" id="xms-close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+  </div>
+  <div class="xm__pane">
+    ${sizeBtns('xms-size')}
+    <div class="xm__group">
+      <div class="xm__label">Show</div>
+      <div class="xm__opts">
+        ${tg('xms-identity', 'Profile picture &amp; username', true)}
+        <span id="xms-badge-wrap">${tg('xms-badge', 'Completion badge <span style="opacity:.7">(100% only)</span>', true)}</span>
+        <span id="xms-progress-wrap">${tg('xms-progress', 'Progress bar <span style="opacity:.7">(off = pure stats)</span>', true)}</span>
+      </div>
+    </div>
+    <div class="xm__group">
+      <div class="xm__label">Style</div>
+      <div class="xm__opts">
+        ${tg('xms-accent', 'Colors from game art', true)}
+        ${tg('xms-blur', 'Blurred art background', false, EXP)}
+      </div>
+    </div>
+    <div class="xm__group" id="xms-color-wrap">
+      <div class="xm__label">Accent color</div>
+      <div class="xm__opts">
+        ${tg('xms-custom', 'Custom color', false)}
+        <span class="xm-color is-off" id="xms-color-row">
+          <input type="color" id="xms-color" value="#00b8d9" aria-label="Pick a color" />
+          <input type="text" class="xm__select xm__hex" id="xms-hex" value="#00B8D9" maxlength="7" placeholder="#00B8D9" spellcheck="false" autocomplete="off" autocapitalize="characters" aria-label="Hex color code" />
+        </span>
+      </div>
+    </div>
+    <img class="xm__preview" id="xms-preview" alt="Preview of the exported image" />
+    <p class="xm__note" id="xms-note"></p>
+    <div class="xm__actions">
+      <button type="button" class="xm__btn xm__btn--primary" id="xms-dl">Download PNG</button>
+    </div>
+  </div>
+</div>`;
+    document.body.appendChild(root);
+
+    const $ = id => root.querySelector('#' + id);
+    const on = id => $(id).checked;
+    let cfg = null, trigger = null, token = 0, timer = null, prevUrl = null;
+    const picker = sizePicker($('xms-size'), k => { fitPreview($('xms-preview'), k); schedule(); });
+
+    const data = () => (cfg && cfg.getData && cfg.getData()) || {};
+    const renderer = () => (cfg.kind === 'game' ? AchievelyExport.renderGameStats : AchievelyExport.renderProfile);
+    const setNote = m => { $('xms-note').textContent = m; };
+
+    function opts(preview) {
+      const o = Object.assign({}, data(), {
+        showIdentity: on('xms-identity'), accentFromArt: on('xms-accent'), blurBg: on('xms-blur'), preview,
+        size: picker.get(),
+      });
+      if (cfg.kind === 'game') {
+        o.showBadge = on('xms-badge');
+        o.showProgress = on('xms-progress');
+      } else if (on('xms-custom')) {
+        const hex = normHex($('xms-hex').value);
+        if (hex) o.customAccent = hex;
+      }
+      return o;
+    }
+
+    function sync() {
+      const d = data(), hasId = !!(d.username || d.avatar);
+      const idEl = $('xms-identity');
+      let pref = true;
+      try { pref = localStorage.getItem(ID_KEY) !== '0'; } catch (_) {}
+      idEl.disabled = !hasId;
+      idEl.checked = hasId && pref;
+      idEl.closest('label').title = hasId ? '' : 'No profile info available';
+
+      const isGame = cfg.kind === 'game';
+      $('xms-badge-wrap').hidden = !isGame;
+      const full = isGame && d.total > 0 && d.achieved >= d.total, bd = $('xms-badge');
+      bd.disabled = !full;
+      bd.closest('label').title = full ? '' : 'Only available when the game is 100% completed';
+      $('xms-accent').closest('label').querySelector('.xm-toggle__label').textContent =
+        isGame ? 'Colors from game art' : 'Colors from most played game';
+
+      // progress bar only makes sense for games that have achievements
+      $('xms-progress-wrap').hidden = !isGame;
+      const hasAch = isGame && d.total > 0, pg = $('xms-progress');
+      pg.disabled = !hasAch;
+      pg.closest('label').title = hasAch ? '' : 'This game has no achievements';
+
+      // custom accent color: profile card only
+      $('xms-color-wrap').hidden = isGame;
+      syncColor();
+    }
+
+    function syncColor() {
+      const isProfile = cfg && cfg.kind !== 'game', custom = on('xms-custom');
+      $('xms-color-row').classList.toggle('is-off', !custom);
+      const acc = $('xms-accent');
+      acc.disabled = isProfile && custom;
+      acc.closest('label').title = acc.disabled ? 'Overridden by your custom color' : '';
+    }
+
+    function schedule() { clearTimeout(timer); setNote('Updating preview…'); timer = setTimeout(renderPreview, 120); }
+
+    async function renderPreview() {
+      const my = ++token;
+      try {
+        const blob = await renderer()(opts(true));
+        if (my !== token) return;
+        const url = URL.createObjectURL(blob);
+        $('xms-preview').src = url;
+        if (prevUrl) URL.revokeObjectURL(prevUrl);
+        prevUrl = url;
+        const sz = AchievelyExport.SIZES[picker.get()];
+        setNote(`Exported at ${sz.w * 2} × ${sz.h * 2} (${sz.label}).`);
+      } catch (_) { if (my === token) setNote('Preview failed. You can still try downloading.'); }
+    }
+
+    async function download() {
+      const btn = $('xms-dl');
+      btn.disabled = true; btn.textContent = 'Rendering…';
+      try {
+        const blob = await renderer()(opts(false));
+        const sk = picker.get();
+        AchievelyExport.download(blob, `${cfg.filename || 'stats'}${sk === 'landscape' ? '' : '-' + sk}.png`);
+        btn.textContent = 'Done!';
+      } catch (_) { btn.textContent = 'Failed, try again'; }
+      finally { btn.disabled = false; setTimeout(() => { btn.textContent = 'Download PNG'; }, 1800); }
+    }
+
+    function close() {
+      root.hidden = true;
+      document.body.style.overflow = '';
+      if (trigger && trigger.isConnected) trigger.focus();
+    }
+
+    function show(c, from) {
+      cfg = c; trigger = from || null;
+      $('xms-title').textContent = c.title || 'Export Stats';
+      $('xms-sub').textContent = c.subtitle || '';
+      $('xms-preview').removeAttribute('src');
+      picker.set(savedSize());
+      fitPreview($('xms-preview'), picker.get());
+      sync();
+      root.hidden = false;
+      document.body.style.overflow = 'hidden';
+      $('xms-close').focus();
+      schedule();
+    }
+
+    $('xms-close').addEventListener('click', close);
+    root.addEventListener('click', e => { if (e.target === root) close(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !root.hidden) close(); });
+    $('xms-identity').addEventListener('change', () => {
+      try { localStorage.setItem(ID_KEY, on('xms-identity') ? '1' : '0'); } catch (_) {}
+    });
+    ['xms-identity', 'xms-badge', 'xms-accent', 'xms-blur'].forEach(id => $(id).addEventListener('change', schedule));
+    $('xms-dl').addEventListener('click', download);
+
+    // custom accent color (profile card)
+    try {
+      const saved = normHex(localStorage.getItem(COLOR_KEY));
+      if (saved) { $('xms-color').value = saved; $('xms-hex').value = saved.toUpperCase(); }
+    } catch (_) {}
+    const saveColor = hex => { try { localStorage.setItem(COLOR_KEY, hex); } catch (_) {} };
+    $('xms-custom').addEventListener('change', () => { syncColor(); schedule(); });
+    $('xms-progress').addEventListener('change', schedule);
+    $('xms-color').addEventListener('input', () => {
+      const hex = $('xms-color').value;
+      $('xms-hex').value = hex.toUpperCase();
+      $('xms-hex').classList.remove('is-invalid');
+      saveColor(hex);
+      if (!on('xms-custom')) { $('xms-custom').checked = true; syncColor(); }
+      schedule();
+    });
+    $('xms-hex').addEventListener('input', () => {
+      const raw = $('xms-hex').value, hex = normHex(raw);
+      $('xms-hex').classList.toggle('is-invalid', !!raw.trim() && !hex);
+      if (!hex) return;
+      $('xms-color').value = hex;
+      saveColor(hex);
+      if (!on('xms-custom')) { $('xms-custom').checked = true; syncColor(); }
+      schedule();
+    });
+    $('xms-hex').addEventListener('blur', () => {
+      const hex = normHex($('xms-hex').value) || $('xms-color').value;
+      $('xms-hex').value = hex.toUpperCase();
+      $('xms-hex').classList.remove('is-invalid');
+    });
+
+    sCtl = { show };
+    return sCtl;
+  }
 
   function init(cfg) {
     const openBtn = typeof cfg.openBtn === 'string' ? document.getElementById(cfg.openBtn) : (cfg.openBtn || null);
@@ -114,9 +384,7 @@
     const baseCfg = cfg;   // the page's main export config; other triggers can pass their own
     let trigger = openBtn; // element to return focus to on close
 
-    const st = document.createElement('style');
-    st.textContent = CSS;
-    document.head.appendChild(st);
+    ensureStyle();
 
     const root = document.createElement('div');
     root.className = 'xm';
@@ -148,6 +416,7 @@
   </div>
 
   <div class="xm__pane" id="xm-pane-image" hidden>
+    ${sizeBtns('xm-i-size')}
     <div class="xm__group">
       <label class="xm__label" for="xm-i-filter">Achievements to include</label>
       <select class="xm__select" id="xm-i-filter"></select>
@@ -183,6 +452,7 @@
     const $ = id => document.getElementById(id);
     const on = id => $(id).checked;
     let tab = 'text', prevUrl = null, token = 0, timer = null, copyTimer = null;
+    const picker = sizePicker($('xm-i-size'), k => { fitPreview($('xm-i-preview'), k); onImgChange(); });
 
     /* ── shared helpers ── */
     const game = () => cfg.getGame() || {};
@@ -318,6 +588,7 @@
         showStatus: on('xm-i-status'), showGlobal: on('xm-i-global'), showHidden: on('xm-i-hidden'),
         showStats: on('xm-i-stats'), showBadge: on('xm-i-badge'), progressView: on('xm-i-progress'),
         accentFromArt: on('xm-i-accent'), blurBg: on('xm-i-blur'), group: on('xm-i-group'),
+        size: picker.get(),
       }, extra);
     }
 
@@ -339,6 +610,8 @@
     }
 
     function refreshImage() {
+      picker.set(savedSize());
+      fitPreview($('xm-i-preview'), picker.get());
       buildFilterOptions();
       syncAvailability();
       const n = listFor($('xm-i-filter').value).length;
@@ -365,7 +638,7 @@
         img.src = url;
         if (prevUrl) URL.revokeObjectURL(prevUrl);
         prevUrl = url;
-        let msg = `Preview uses a sample of ${sample.length}. The full image includes all ${list.length}.`;
+        let msg = `Preview uses a sample of ${sample.length}. The full image includes all ${list.length} (${AchievelyExport.SIZES[picker.get()].label}).`;
         if (on('xm-i-group') && !(info && info.grouped)) msg += ' No categories were detected for this game, so it exports as one list.';
         setNote(msg);
       } catch (_) { if (my === token) setNote('Preview failed. You can still try downloading.'); }
@@ -379,7 +652,7 @@
       btn.disabled = true; btn.textContent = 'Rendering…';
       try {
         const blob = await AchievelyExport.render(imageOpts(list, { groups: forcedGroups(f) }));
-        const suffix = f === 'all' ? '' : `-${f}`;
+        const suffix = (f === 'all' ? '' : `-${f}`) + (picker.get() === 'landscape' ? '' : `-${picker.get()}`);
         AchievelyExport.download(blob, `${game().slug || slug(game().name)}-achievements${suffix}.png`);
         btn.textContent = 'Done!';
       } catch (_) { btn.textContent = 'Failed, try again'; }
@@ -387,6 +660,13 @@
         btn.disabled = false;
         setTimeout(() => { btn.textContent = 'Download PNG'; }, 1800);
       }
+    }
+
+    function onImgChange() {
+      const n = listFor($('xm-i-filter').value).length;
+      $('xm-count').textContent = `${n} achievement${n !== 1 ? 's' : ''} in the image`;
+      clearTimeout(timer); setNote('Updating preview…');
+      timer = setTimeout(renderPreview, 120);
     }
 
     /* ── open / close ── */
@@ -422,12 +702,7 @@
     root.querySelectorAll('.xm__tab').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
     ['xm-t-todo', 'xm-t-status', 'xm-t-hidden'].forEach(id => $(id).addEventListener('change', refreshText));
     ['xm-i-filter', 'xm-i-status', 'xm-i-global', 'xm-i-hidden', 'xm-i-stats', 'xm-i-badge', 'xm-i-progress', 'xm-i-accent', 'xm-i-blur', 'xm-i-group']
-      .forEach(id => $(id).addEventListener('change', () => {
-        const n = listFor($('xm-i-filter').value).length;
-        $('xm-count').textContent = `${n} achievement${n !== 1 ? 's' : ''} in the image`;
-        clearTimeout(timer); setNote('Updating preview…');
-        timer = setTimeout(renderPreview, 120);
-      }));
+      .forEach(id => $(id).addEventListener('change', onImgChange));
     $('xm-t-copy').addEventListener('click', copy);
     $('xm-t-dl').addEventListener('click', downloadText);
     $('xm-i-dl').addEventListener('click', downloadImage);
@@ -435,6 +710,8 @@
 
   window.AchievelyExportModal = {
     init,
+    /* Image-only export for the profile / single-game stats cards. */
+    openStats(cfg, from) { statsModal().show(cfg, from); },
     /* Open the modal for any list of achievements, from any button:
        AchievelyExportModal.open({ getGame, getAll, getView, hasPlayerData }, triggerEl) */
     open(cfg, from) {

@@ -6,6 +6,7 @@ let gamesData           = [];
 let currentSteamId      = null; // ID of the profile currently loading / shown
 let loadToken           = 0;    // bumps on every new load / cancel so stale async results are ignored
 let profileViewTemplate = null; // pristine markup of #profile-view (error screens replace its contents)
+let exportStats         = null; // { totalMins, totalGames, mostPlayed } — filled by renderStatsRow, read by the image export
 
 // How many times the *profile* request is retried on a connection error
 // before giving up and showing the failure screen (which has a way back).
@@ -879,6 +880,15 @@ function renderProfileHero(profile, games, readOnly = false) {
 
   actions.appendChild(shareBtn);
 
+  // Export profile stats as an image
+  const exportBtn = document.createElement('button');
+  exportBtn.className = 'btn btn--sm';
+  exportBtn.type = 'button';
+  exportBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
+  exportBtn.appendChild(document.createTextNode('Export Stats'));
+  exportBtn.addEventListener('click', () => openProfileStatsExport(exportBtn));
+  actions.appendChild(exportBtn);
+
   if (readOnly) {
     // Lookup mode — offer to link this account as their own
     const linkBtn = document.createElement('button');
@@ -1269,6 +1279,16 @@ function renderStatsRow(profile, games, ownedGames, readOnly = false) {
     ? ((mpHrs > 0 ? mpHrs + 'h' : '') + (mpHrs > 0 && mpMin > 0 ? ' & ' : '') + (mpMin > 0 ? mpMin + 'm' : '')).trim() + ' played'
     : 'No playtime recorded';
 
+  // Top 3 by playtime, and games finished at 100% out of the games that have achievements
+  const topPlayed = allGames.filter(g => (g.playtime || 0) > 0)
+    .sort((a, b) => b.playtime - a.playtime).slice(0, 3);
+  const withAch = allGames.filter(g => (g.total || 0) > 0);
+  const completedCount = withAch.filter(g => g.completion >= 100 || g.achieved >= g.total).length;
+  exportStats = {
+    totalMins, totalGames, mostPlayed, topPlayed,
+    completed: { done: completedCount, total: withAch.length },
+  };
+
   const row = document.createElement('div');
   row.className = 'stats-row';
 
@@ -1304,10 +1324,9 @@ function renderStatsRow(profile, games, ownedGames, readOnly = false) {
   wrap.appendChild(row);
 }
 function buildTotalGamesCard(totalGames, ownedGames, recentGames) {
-  // Count perfect (100%) from owned library; unplayed from owned
+  // Count perfect (100%) from owned library;
   const perfect  = (ownedGames && ownedGames.length ? ownedGames : recentGames)
     .filter(g => g.completion >= 100 || (g.total > 0 && g.achieved >= g.total)).length;
-  const unplayed = ownedGames ? ownedGames.filter(g => (g.playtime || 0) === 0).length : 0;
 
   const card = document.createElement('div');
   card.className = 'stat-card stat-card--total-games';
@@ -1332,14 +1351,6 @@ function buildTotalGamesCard(totalGames, ownedGames, recentGames) {
     p.className = 'total-games-pill total-games-pill--gold';
     p.innerHTML = '<svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
     p.appendChild(document.createTextNode(' ' + perfect + ' perfect'));
-    pills.appendChild(p);
-  }
-
-  if (unplayed > 0) {
-    const p = document.createElement('div');
-    p.className = 'total-games-pill total-games-pill--cyan';
-    p.innerHTML = '<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
-    p.appendChild(document.createTextNode(' ' + unplayed + ' Unplayed'));
     pills.appendChild(p);
   }
 
@@ -1692,6 +1703,88 @@ function formatLastPlayed(unixSecs) {
   return `${Math.floor(days / 365)}y ago`;
 }
 
+/* ============================================================
+   STATS IMAGE EXPORT (profile card + single-game card)
+   Rendering lives in scripts/export-image.js, the dialog in
+   scripts/export-modal.js
+   ============================================================ */
+function exportIdentity() {
+  const p = profileData || {};
+  return {
+    username: p.username || p.personaname || p.displayName || '',
+    avatar:   (p.avatar && p.avatar.full) || p.avatarfull || '',
+    steamId:  p.steamId || p.steamid || '',
+  };
+}
+
+function openProfileStatsExport(trigger) {
+  if (!window.AchievelyExportModal) return;
+  if (!exportStats) { Toast.error('Your library is still loading. Try again in a moment.'); return; }
+  const id = exportIdentity();
+  AchievelyExportModal.openStats({
+    kind: 'profile',
+    title: 'Export Profile Stats',
+    subtitle: id.username || '',
+    filename: `${slugify(id.username || 'steam')}-profile-stats`,
+    getData: () => {
+      return Object.assign({}, exportIdentity(), {
+        totalPlaytimeMin: exportStats.totalMins,
+        ownedCount: exportStats.totalGames,
+        completed: exportStats.completed,
+        topPlayed: (exportStats.topPlayed || []).map(g => ({ name: g.name, cover: g.cover, minutes: g.playtime || 0 })),
+      });
+    },
+  }, trigger);
+}
+
+async function openGameStatsExport(game, trigger) {
+  if (!window.AchievelyExportModal) return;
+
+  // Recent games carry achievements but no last-played date; owned games carry
+  // last-played but no achievements. Fill whichever is missing (v1 endpoints).
+  const g = Object.assign({}, game);
+  const steamId = exportIdentity().steamId;
+  if (steamId && g.appId) {
+    const enc = encodeURIComponent;
+    const jobs = [];
+    if (!g.lastPlayed) {
+      jobs.push(apiFetch(`/users/${enc(steamId)}/games/${enc(g.appId)}`)
+        .then(r => { if (r && r.game) { g.lastPlayed = r.game.last_played || 0; if (!g.playtime) g.playtime = r.game.playtime || 0; } })
+        .catch(() => {}));
+    }
+    if (!g.total) {
+      jobs.push(apiFetch(`/games/steam/${enc(g.appId)}/achievements`, { steamId })
+        .then(r => {
+          const list = (r && r.achievements) || [];
+          g.total = list.length;
+          g.achieved = list.filter(a => a.completed === true).length;
+        })
+        .catch(() => {}));
+    }
+    if (jobs.length) {
+      if (trigger) trigger.disabled = true;
+      await Promise.all(jobs);
+      if (trigger) trigger.disabled = false;
+    }
+  }
+
+  AchievelyExportModal.openStats({
+    kind: 'game',
+    title: 'Export Game Stats',
+    subtitle: g.name || '',
+    filename: `${slugify(g.name || 'game')}-stats`,
+    getData: () => Object.assign({}, exportIdentity(), {
+      gameName: g.name,
+      cover: g.cover || '',
+      banner: '',
+      achieved: g.achieved || 0,
+      total: g.total || 0,
+      playtimeMin: g.playtime || 0,
+      lastPlayed: g.lastPlayed || 0,
+    }),
+  }, trigger);
+}
+
 function buildProfileGameCard(game, isPerfect, isOwned = false) {
   // Steam-library game (v1) -> opens by Steam app id (v2 /steam/:appid)
   const href = GameData.href({ steamAppId: game.appId, slug: game.slug, name: game.name });
@@ -1739,6 +1832,16 @@ function buildProfileGameCard(game, isPerfect, isOwned = false) {
   nameEl.textContent = game.name;
   overlay.appendChild(nameEl);
   coverWrap.appendChild(overlay);
+
+  // Export this game's stats as an image
+  const xBtn = document.createElement('button');
+  xBtn.type = 'button';
+  xBtn.className = 'profile-game-card__export';
+  xBtn.title = 'Export game stats';
+  xBtn.setAttribute('aria-label', `Export ${game.name} stats as an image`);
+  xBtn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
+  xBtn.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); openGameStatsExport(game, xBtn); });
+  coverWrap.appendChild(xBtn);
 
   // Badge
   if (isPerfect) {
