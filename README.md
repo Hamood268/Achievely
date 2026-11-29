@@ -8,18 +8,6 @@ Achievely is a clean, fast, and focused achievement hunting tool for Steam playe
 
 ---
 
-## 📸 Screenshots
-
-| Landing | Library | Game Page |
-|--------|---------|-----------|
-| ![Landing](https://i.ibb.co/tTyKB65q/Achievely-Landing.png) | ![Library](https://i.ibb.co/HLTzNTYT/Achievely-Library.png) | ![Game](https://i.ibb.co/S4ZPr3f6/Achievely-Game.png) |
-
-| Profile | Achievement Hunt |
-|---------|-----------------|
-| ![Profile](https://i.ibb.co/9mY1s1s2/Achievely-Profile.png) ![Profile](https://i.ibb.co/KRRfHZW/Achievely-Profile2.png) | ![Hunt](https://i.ibb.co/nNp5kGmW/Achievely-Achievements.png) ![Hunt](https://i.ibb.co/fz1Dh9KH/Achievely-Achievements2.png) |
-
----
-
 ## ✨ What Is Achievely?
 
 Achievely is a Steam achievement monitor that lets you track, hunt, and explore achievements across your Steam library — all in one clean interface.
