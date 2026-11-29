@@ -245,15 +245,20 @@ document.addEventListener('DOMContentLoaded', () => {
   renderFooter();
   initGame();
   initExportModal();
+  initStatsExport();
 });
 
 /* ============================================================
    MAIN INIT — parse URL, kick off fetch sequence
 
    URL forms:
-     game.html?igdb=<IGDB id>&name=<slug>   canonical  -> v2 /games/:id
-     game.html?steam=<appid>&name=<slug>    Steam-library links -> v2 /steam/:appid
-     game.html?name=<slug>                  old links / old bookmarks -> resolved via /search
+     game.html?name=<slug>                  public / canonical. Ids come from the
+                                            local slug lookup (GameData.lookupGame),
+                                            otherwise it is resolved via /search
+     game.html?igdb=<IGDB id>               still accepted -> v2 /games/:id
+     game.html?steam=<appid>                still accepted -> v2 /steam/:appid
+   Whatever form is used, the address bar is rewritten to ?name=<slug> once the
+   game has loaded, so the ids never stay in the public URL.
    The old ?id= param was a RAWG id; v2 can't use it, so it is ignored.
    ============================================================ */
 const isNumeric = (v) => /^\d+$/.test(v || '');
@@ -291,19 +296,31 @@ async function loadGameDetail({ igdbId, steamAppId, slug }) {
   return game;
 }
 
-// Rewrites the address bar to the canonical form so reloads skip the search step
+// Rewrites the address bar to the public form (name only). The ids are kept
+// in the local slug lookup instead, so a reload still skips the search step.
 function canonicalizeUrl(game) {
   try {
-    const query = GameData.href({ igdbId: game.id, steamAppId: game.steamAppId, slug: game.slug, name: game.name }).split('?')[1];
-    history.replaceState(null, '', `${location.pathname}?${query}`);
+    const slug = game.slug || GameData.slugify(game.name);
+    if (!slug) return;
+    GameData.rememberGame(slug, game.id, game.steamAppId);
+    history.replaceState(null, '', `${location.pathname}?name=${encodeURIComponent(slug)}${location.hash || ''}`);
   } catch (_) { /* history unavailable — harmless */ }
 }
 
 async function initGame() {
   const params     = new URLSearchParams(location.search);
-  const igdbId     = isNumeric(params.get('igdb'))  ? params.get('igdb')  : null;
-  const steamAppId = isNumeric(params.get('steam')) ? params.get('steam') : null;
+  let igdbId       = isNumeric(params.get('igdb'))  ? params.get('igdb')  : null;
+  let steamAppId   = isNumeric(params.get('steam')) ? params.get('steam') : null;
   const slug       = (params.get('name') || '').trim() || null;
+
+  // Name-only URL (the public form): recover the ids remembered for this slug
+  if (!igdbId && !steamAppId && slug) {
+    const known = GameData.lookupGame(slug);
+    if (known) {
+      if (known.igdbId != null)     igdbId     = String(known.igdbId);
+      else if (known.steamAppId != null) steamAppId = String(known.steamAppId);
+    }
+  }
 
   if (!igdbId && !steamAppId && !slug) {
     showPageError('No game specified. Please go back and select a game.');
@@ -312,7 +329,7 @@ async function initGame() {
 
   // Show skeleton while loading — a cached cover (from a previous visit to
   // this same game) paints immediately, ahead of the game-data fetch
-  const coverKey = igdbId ? `igdb:${igdbId}` : steamAppId ? `steam:${steamAppId}` : `name:${slug}`;
+  const coverKey = slug ? `name:${slug}` : igdbId ? `igdb:${igdbId}` : `steam:${steamAppId}`;
   const cachedCover = getCachedCover(coverKey);
   if (!showFastHeroCover(cachedCover)) showHeroSkeleton();
   showAchievementSkeletons(12);
@@ -332,6 +349,10 @@ async function initGame() {
     renderSimilar(gameData);
     renderPrice(gameData);
     renderDemo(gameData);
+
+    // Not on Steam = no achievements to show, so tidy the hero straight away
+    // (bookmark moves next to the price pill) instead of waiting for the fetch.
+    if (!gameData.steamAppId) hideAchievementsSection();
 
     // DLCs load in the background (own v2 endpoint) — never blocks achievements
     initDLCs(gameData);
@@ -560,12 +581,7 @@ function renderHero(game) {
   // Eyebrow
   const eyebrow = document.createElement('div');
   eyebrow.className = 'game-hero__eyebrow';
-  if (game.genres && game.genres.length) {
-    const eb = document.createElement('span');
-    eb.className = 'game-hero__eyebrow-text';
-    eb.textContent = game.genres[0];
-    eyebrow.appendChild(eb);
-  }
+  // Genres are shown once, in the metadata strip below — not repeated here.
   // Anything other than "Released" (Early Access, Beta, Cancelled, Delisted…) gets a flag
   if (game.status && game.status !== 'Released') {
     const st = document.createElement('span');
@@ -648,7 +664,7 @@ function renderHero(game) {
   actions.appendChild(achBtn);
   actions.appendChild(buildBookmarkButton(game));
 
-  info.appendChild(eyebrow);
+  if (eyebrow.children.length) info.appendChild(eyebrow);
   info.appendChild(title);
   info.appendChild(sub);
   if (ratingRow.children.length) info.appendChild(ratingRow);
@@ -760,9 +776,6 @@ function renderMeta(game) {
   if (ages.length) {
     stats.appendChild(buildMetaStat(STAT_ICONS.age, 'Age Rating', ages.slice(0, 3).join(' · ')));
   }
-  if (game.criticScore && game.metacritic) {
-    stats.appendChild(buildMetaStat(STAT_ICONS.age, 'Critics', `${game.criticScore}/100${game.criticCount ? ` (${game.criticCount} reviews)` : ''}`));
-  }
   if (game.latest_update) {
     stats.appendChild(buildMetaStat(STAT_ICONS.updated, 'Recent Update', fmtDate(game.latest_update)));
   }
@@ -775,7 +788,7 @@ function renderMeta(game) {
 }
 
 /* ── Time to beat (IGDB game_time_to_beats — same idea as HowLongToBeat) ──
-   timeToBeat = { rushed, normal, complete, submissions } in hours, any may be null */
+   timeToBeat = { rushed, normal, complete } in hours, any may be null */
 function fmtHours(h) {
   if (h == null) return null;
   if (h < 1) return `${Math.max(1, Math.round(h * 60))}m`;
@@ -796,7 +809,7 @@ function buildTimeToBeat(t) {
 
   const lbl = document.createElement('div');
   lbl.className = 'meta-group__label';
-  lbl.textContent = 'Time to Beat' + (t.submissions ? ` · ${t.submissions.toLocaleString('en-US')} player${t.submissions === 1 ? '' : 's'}` : '');
+  lbl.textContent = 'Time to Beat';
   group.appendChild(lbl);
 
   const grid = document.createElement('div');
@@ -924,14 +937,6 @@ function renderDescription(game) {
     section.appendChild(text);
     section.appendChild(toggle);
     watchClamp(text, toggle, () => text.classList.contains('truncated'));
-  }
-
-  const altNames = [...new Set(game.alternativeNames || [])].filter((n) => n && n !== game.name).slice(0, 4);
-  if (altNames.length) {
-    const aka = document.createElement('p');
-    aka.className = 'game-description__aka';
-    aka.textContent = `Also known as: ${altNames.join(' · ')}`;
-    section.appendChild(aka);
   }
 
   if (hasTags) {
@@ -2032,12 +2037,29 @@ function buildAchievementCard(ach) {
    nothing) or an inline "unavailable" banner, we hide the section and its
    hero entry point outright. The rest of the page (description,
    screenshots, DLC, price) still renders normally. */
+/* With no Achievements button the bookmark would sit alone on its own row.
+   Tuck it in next to the price pill instead (idempotent). */
+function moveBookmarkBesidePrice() {
+  const slot    = document.getElementById('price-pill-slot');
+  const actions = document.querySelector('.game-hero__actions');
+  const btn     = actions && actions.querySelector('.bookmark-btn');
+  if (!slot || !btn) return;
+
+  const pill = slot.querySelector('.price-pill');
+  if (pill) pill.insertAdjacentElement('afterend', btn);   // before the editions popover, which wraps below
+  else slot.appendChild(btn);
+
+  actions.style.display = 'none';
+}
+
 function hideAchievementsSection() {
   const section = document.getElementById('achievements');
   if (section) section.style.display = 'none';
 
   const heroBtn = document.getElementById('hero-ach-btn');
   if (heroBtn) heroBtn.style.display = 'none';
+
+  moveBookmarkBesidePrice();
 
   // The "connect your Steam ID to track progress" banner is meaningless
   // when there's nothing to track for this specific game.
@@ -2247,4 +2269,62 @@ function initExportModal() {
     getView: () => getFilteredAchievements(),
     hasPlayerData: () => !!window._achHasPlayerData,
   });
+}
+
+/* ============================================================
+   GAME STATS IMAGE (your playtime, last played, unlock count)
+   - game metadata (name / cover / banner): v2 (IGDB), already in gameData
+   - achievements: v1, already loaded into allAchievements
+   - profile identity + playtime / last played: v1
+   ============================================================ */
+let statsProfileCache = null; // { steamId, profile }
+
+function initStatsExport() {
+  const btn = document.getElementById('stats-export-btn');
+  if (!btn || !window.AchievelyExportModal) return;
+  btn.addEventListener('click', () => openGameStatsExport(btn));
+}
+
+async function openGameStatsExport(btn) {
+  if (!gameData) return;
+  const steamId = SteamID.get();
+  if (!steamId) { Toast.error('Connect your Steam ID to export your game stats.'); return; }
+
+  const enc = encodeURIComponent;
+  btn.disabled = true;
+  try {
+    const profilePromise = (statsProfileCache && statsProfileCache.steamId === steamId)
+      ? Promise.resolve(statsProfileCache.profile)
+      : apiFetch(`/users/${enc(steamId)}/profile`)
+          .then(r => { statsProfileCache = { steamId, profile: r.profile || null }; return statsProfileCache.profile; })
+          .catch(() => null);
+    const ownedPromise = gameData.steamAppId
+      ? apiFetch(`/users/${enc(steamId)}/games/${enc(gameData.steamAppId)}`).then(r => r.game || null).catch(() => null)
+      : Promise.resolve(null);
+    const [profile, owned] = await Promise.all([profilePromise, ownedPromise]);
+
+    const username = profile ? (profile.username || '') : '';
+    const avatar   = profile && profile.avatar ? (profile.avatar.full || profile.avatar.medium || '') : '';
+    const achieved = allAchievements.filter(a => a.unlocked).length;
+
+    AchievelyExportModal.openStats({
+      kind: 'game',
+      title: 'Export Game Stats',
+      subtitle: gameData.name || '',
+      filename: `${String(gameData.name || 'game').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')}-stats`,
+      getData: () => ({
+        gameName: gameData.name,
+        cover: gameData.cover || gameData.background_image || '',
+        banner: heroBackground(gameData),
+        achieved,
+        total: allAchievements.length,
+        playtimeMin: owned ? owned.playtime : null,
+        lastPlayed: owned ? owned.last_played : null,
+        username,
+        avatar,
+      }),
+    }, btn);
+  } finally {
+    btn.disabled = false;
+  }
 }
