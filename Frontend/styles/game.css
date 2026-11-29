@@ -206,6 +206,9 @@
 
 .game-hero__price-row:empty { display: none; margin: 0; }
 
+/* Bookmark moved beside the price pill (no Achievements button) */
+.game-hero__price-row .bookmark-btn { margin: 0; }
+
 /* Primary actions — Achievements is the app's core value prop, so it's
    the filled/prominent button; bookmark is a plain secondary icon */
 .game-hero__actions {
