@@ -12,7 +12,7 @@ const HOSTS = [
   ['epicgames.com', 'epic'], ['gog.com', 'gog'],
   ['store.playstation.com', 'playstation'], ['xbox.com', 'xbox'],
   ['nintendo.com', 'nintendo'], ['apps.apple.com', 'appstore'],
-  ['itunes.apple.com', 'appstore'], ['play.google.com', 'googleplay'], ['youtube.com', 'youtube'], ['youtu.be', 'youtube'],
+  ['itunes.apple.com', 'appstore'], ['play.google.com', 'googleplay'], ['itch.io', 'itch'], ['youtube.com', 'youtube'], ['youtu.be', 'youtube'],
   ['twitter.com', 'twitter'], ['x.com', 'twitter'], ['facebook.com', 'facebook'],
   ['instagram.com', 'instagram'], ['twitch.tv', 'twitch'], ['reddit.com', 'reddit'],
   ['discord.gg', 'discord'], ['discord.com', 'discord'],

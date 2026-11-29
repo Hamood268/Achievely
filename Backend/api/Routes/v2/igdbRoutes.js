@@ -1,10 +1,10 @@
 const express = require("express");
-const redis = require('../../Utilities/redis.js');
+const redis = require('../../../Utilities/redis.js');
 const {
   BadRequest, searchGames, getGame, getGameBySteamAppId, getCoversBySteamAppIds,
-  recentlyReleased, upcoming, releasesBetween, trending, getDLCs, getDLCsBySlug,
-} = require('../Controllers/igdb.js');
-const { DLC_DEFAULT_LIMIT, DLC_MAX_LIMIT } = require('../../Utilities/steamStore.js');
+  recentlyReleased, upcoming, releasesBetween, trending, getDLCs, toId,
+} = require('../../Controllers/v2/igdb.js');
+const { DLC_DEFAULT_LIMIT, DLC_MAX_LIMIT } = require('../../../Utilities/steamStore.js');
 
 const router = express.Router();
 const MIN = 60, HOUR = 3600, DAY = 86400;
@@ -109,11 +109,11 @@ router.get('/steam/:appid', wrap((req) => {
 //   cached(`igdb:steam:${req.params.appid}`, DAY, () => getGameBySteamAppId(req.params.appid))));
 }));
 
-router.get('/games/:slug/dlc', wrap((req) =>
-  getDLCsBySlug(req.params.slug, dlcPaging(req))));
+router.get('/games/:id/dlc', wrap((req) =>
+  getDLCs({ igdbId: toId(req.params.id), ...dlcPaging(req) })));
 
-router.get('/games/:slug', wrap((req) =>
-  getGame(req.params.slug)));
-//   cached(`igdb:game:${req.params.slug}`, DAY, () => getGame(req.params.slug))));
+router.get('/games/:id', wrap((req) =>
+  getGame(req.params.id)));
+//   cached(`igdb:game:${req.params.id}`, DAY, () => getGame(req.params.id))));
 
 module.exports = router;

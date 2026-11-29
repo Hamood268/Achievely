@@ -1,8 +1,8 @@
-const { igdbFetch } = require("../../Utilities/IGDB/igdbAuth.js")
-const { mapCard, mapDetail } = require('../../Utilities/IGDB/IgdbMapper.js');
-const { IGDB } = require('../../Utilities/constants.js')
-const { steamHeroes } = require('../../Utilities/covers.js');
-const { fetchAppDetails, buildPrice, fetchSteamDLCs, DLC_DEFAULT_LIMIT } = require('../../Utilities/steamStore.js');
+const { igdbFetch } = require("../../../Utilities/IGDB/igdbAuth.js")
+const { mapCard, mapDetail } = require('../../../Utilities/IGDB/IgdbMapper.js');
+const { IGDB } = require('../../../Utilities/constants.js')
+const { steamHeroes } = require('../../../Utilities/covers.js');
+const { fetchAppDetails, buildPrice, fetchSteamDLCs, DLC_DEFAULT_LIMIT } = require('../../../Utilities/steamStore.js');
 
 const BASE = IGDB.BASE;
 const IMG = IGDB.IMAGES;
@@ -13,9 +13,19 @@ const MAIN_TYPES = '(0,4,8,9,10,11)';
 // IGDB PopScore: 1 = page visits, 2 = want to play, 3 = playing, 4 = played
 const TRENDING_POPULARITY_TYPE = 1;
 
+const TRENDING_SIGNALS = [
+  { test: /24\s?hr|peak/i, weight: 1.5 },
+  { test: /top sellers/i, weight: 1 },
+  { test: /^igdb.*playing/i, weight: 1, fallbackId: 3 },
+  { test: /^igdb.*visit/i, weight: 0.5, fallbackId: 1 },
+];
+const TRENDING_POOL = 100;
+const TRENDING_RRF_K = 20;
+const TRENDING_MIN_RATINGS = 10;
+const SIGNAL_TTL_MS = 24 * 60 * 60 * 1000;
+
 const CAL_PER_DAY = 12;
 const DISCOVERY_OVERFETCH = 3;
-const SLUG_RE = /^[a-z0-9._~-]{1,200}$/;
 
 const CARD_FIELDS = [
   'name', 'slug', 'first_release_date', 'total_rating', 'total_rating_count', 'hypes',
@@ -124,10 +134,10 @@ async function query(endpoint, body) {
 const nowSec = () => Math.floor(Date.now() / 1000);
 const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
-function toSlug(value) {
-  const slug = String(value ?? '').trim().toLowerCase();
-  if (!SLUG_RE.test(slug)) throw new BadRequest('Invalid game name');
-  return slug;
+function toId(value) {
+  const id = Number(value);
+  if (!Number.isInteger(id) || id <= 0) throw new BadRequest('Invalid game id');
+  return id;
 }
 
 async function searchGames(term, limit = 20) {
@@ -173,16 +183,55 @@ async function releasesBetween(from, to, perDay = CAL_PER_DAY) {
     .map(mapCard);
 }
 
+let signalCache = null;
+let signalCacheAt = 0;
+
+async function trendingSignals() {
+  if (signalCache && Date.now() - signalCacheAt < SIGNAL_TTL_MS) return signalCache;
+
+  let types = [];
+  try { types = await query('popularity_types', 'fields id,name; limit 50;'); } catch { }
+
+  const signals = TRENDING_SIGNALS.map((s) => {
+    const id = types.find((t) => s.test.test(t.name || ''))?.id ?? s.fallbackId;
+    return id ? { id, weight: s.weight } : null;
+  }).filter(Boolean);
+
+  const resolved = signals.length ? signals : [{ id: TRENDING_POPULARITY_TYPE, weight: 1 }];
+  if (types.length) {
+    signalCache = resolved;
+    signalCacheAt = Date.now();
+  }
+  return resolved;
+}
+
 async function trending(limit = 30) {
-  const pops = await query('popularity_primitives',
-    `fields game_id,value; where popularity_type = ${TRENDING_POPULARITY_TYPE}; sort value desc; limit 100;`);
-  const ids = [...new Set(pops.map((p) => p.game_id).filter(Boolean))];
+  const signals = await trendingSignals();
+  const lists = await Promise.all(signals.map((s) =>
+    query('popularity_primitives',
+      `fields game_id,value; where popularity_type = ${s.id}; sort value desc; limit ${TRENDING_POOL};`)));
+
+  const score = new Map();
+  lists.forEach((list, i) => {
+    const seen = new Set();
+    let rank = 0;
+    for (const p of list) {
+      if (!p.game_id || seen.has(p.game_id)) continue;
+      seen.add(p.game_id);
+      score.set(p.game_id, (score.get(p.game_id) || 0) + signals[i].weight / (TRENDING_RRF_K + rank++));
+    }
+  });
+
+  const ids = [...score.keys()];
   if (!ids.length) return [];
 
   const rows = await query('games',
-    `fields ${DISCOVERY_FIELDS}; where id = (${ids.join(',')}) & ${DISCOVERY_WHERE}; limit 100;`);
-  const byId = new Map(discoverable(rows).map((r) => [r.id, r]));
-  return ids.map((id) => byId.get(id)).filter(Boolean).slice(0, limit).map(mapCard);
+    `fields ${DISCOVERY_FIELDS}; where id = (${ids.join(',')}) & ${DISCOVERY_WHERE} & (total_rating_count >= ${TRENDING_MIN_RATINGS} | hypes >= ${TRENDING_MIN_RATINGS}); limit 500;`);
+
+  return discoverable(rows)
+    .sort((a, b) => score.get(b.id) - score.get(a.id))
+    .slice(0, limit)
+    .map(mapCard);
 }
 
 async function enrichDetail(detail) {
@@ -203,21 +252,15 @@ async function enrichDetail(detail) {
   };
 }
 
-async function getGame(slug) {
+async function getGame(id) {
   const rows = await query('games',
-    `fields ${DETAIL_FIELDS}; where slug = "${esc(toSlug(slug))}"; limit 1;`);
-  return rows[0] ? enrichDetail(mapDetail(rows[0])) : null;
-}
-
-async function getGameById(id) {
-  const rows = await query('games',
-    `fields ${DETAIL_FIELDS}; where id = ${Number(id)}; limit 1;`);
+    `fields ${DETAIL_FIELDS}; where id = ${toId(id)}; limit 1;`);
   return rows[0] ? enrichDetail(mapDetail(rows[0])) : null;
 }
 
 async function getGameBySteamAppId(appId) {
   const id = await igdbIdForSteamApp(appId);
-  return id ? getGameById(id) : null;
+  return id ? getGame(id) : null;
 }
 
 const DLC_SUB = 'name,slug,summary,first_release_date,cover.image_id';
@@ -285,14 +328,6 @@ async function getDLCs({ igdbId, steamAppId, limit = DLC_DEFAULT_LIMIT, offset =
   };
 }
 
-async function getDLCsBySlug(slug, paging) {
-  const rows = await query('games',
-    `fields id; where slug = "${esc(toSlug(slug))}"; limit 1;`);
-  const igdbId = rows[0]?.id;
-  if (!igdbId) return null;
-  return getDLCs({ igdbId, ...paging });
-}
-
 async function getCoversBySteamAppIds(appIds) {
   const ids = [...new Set(appIds.map(Number).filter(Boolean))];
   const out = Object.fromEntries(ids.map((id) => [id, null]));
@@ -326,15 +361,15 @@ async function getCoversBySteamAppIds(appIds) {
 async function getTimeToBeat(igdbId) {
   try {
     const rows = await query('game_time_to_beats',
-      `fields hastily,normally,completely,count; where game_id = ${Number(igdbId)}; limit 1;`);
+      `fields hastily,normally,completely; where game_id = ${Number(igdbId)}; limit 1;`);
     const t = rows[0];
     if (!t) return null;
     const hrs = (s) => (s ? +(s / 3600).toFixed(1) : null);
-    return { rushed: hrs(t.hastily), normal: hrs(t.normally), complete: hrs(t.completely), submissions: t.count || 0 };
+    return { rushed: hrs(t.hastily) || 0, normal: hrs(t.normally) || 0, complete: hrs(t.completely) || 0};
   } catch { return null; }
 }
 
 module.exports = {
   BadRequest, searchGames, recentlyReleased, upcoming, releasesBetween, trending,
-  getGame, getGameBySteamAppId, getCoversBySteamAppIds, getDLCs, getDLCsBySlug,
+  getGame, getGameBySteamAppId, getCoversBySteamAppIds, getDLCs, toId,
 }
