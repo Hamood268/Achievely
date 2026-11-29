@@ -679,6 +679,43 @@
   padding: 3px 12px;
 }
 
+/* Type filter chips */
+.type-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-sm);
+  margin: var(--sp-md) 0 var(--sp-lg);
+}
+.type-filter[hidden] { display: none; }
+
+.type-filter__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: var(--r-pill);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: rgba(13,30,53,0.7);
+  border: 1px solid var(--cyan-border);
+  cursor: pointer;
+  transition: color var(--t-fast), border-color var(--t-fast), background var(--t-fast);
+}
+.type-filter__chip:hover { color: var(--text-primary); border-color: rgba(0,212,255,0.5); }
+.type-filter__chip:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.type-filter__chip.active {
+  color: var(--cyan);
+  background: rgba(0,212,255,0.12);
+  border-color: var(--cyan);
+}
+.type-filter__count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  opacity: 0.7;
+}
+
 .search-results__back {
   margin-left: auto;
 }

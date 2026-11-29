@@ -177,6 +177,74 @@ function initSearch() {
   });
 }
 
+/* ── Type filter state (search results only) ── */
+let lastSearchGames  = [];
+let activeTypeFilter = 'All';
+const TYPE_ORDER = ['Game', 'Edition', 'Expansion', 'Standalone Expansion', 'DLC', 'Bundle', 'Remake', 'Remaster', 'Port'];
+
+function renderTypeFilter() {
+  const bar = document.getElementById('search-type-filter');
+  if (!bar) return;
+  bar.innerHTML = '';
+
+  const counts = new Map();
+  lastSearchGames.forEach(g => {
+    const t = g.typeLabel || GameData.typeLabel(g);
+    counts.set(t, (counts.get(t) || 0) + 1);
+  });
+
+  // Nothing to filter when every result is the same type
+  if (counts.size < 2) { bar.hidden = true; activeTypeFilter = 'All'; return; }
+
+  const types = [...counts.keys()].sort((a, b) => {
+    const ia = TYPE_ORDER.indexOf(a), ib = TYPE_ORDER.indexOf(b);
+    if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    return a.localeCompare(b);
+  });
+
+  [['All', lastSearchGames.length], ...types.map(t => [t, counts.get(t)])].forEach(([type, n]) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'type-filter__chip' + (type === activeTypeFilter ? ' active' : '');
+    btn.setAttribute('aria-pressed', String(type === activeTypeFilter));
+    btn.dataset.type = type;
+    btn.innerHTML = '';
+    btn.appendChild(document.createTextNode(type));
+    const c = document.createElement('span');
+    c.className = 'type-filter__count';
+    c.textContent = n;
+    btn.appendChild(c);
+    btn.addEventListener('click', () => {
+      if (activeTypeFilter === type) return;
+      activeTypeFilter = type;
+      renderTypeFilter();
+      applyTypeFilter();
+    });
+    bar.appendChild(btn);
+  });
+  bar.hidden = false;
+}
+
+function applyTypeFilter() {
+  const grid = document.getElementById('search-grid');
+  if (!grid) return;
+  const shown = activeTypeFilter === 'All'
+    ? lastSearchGames
+    : lastSearchGames.filter(g => (g.typeLabel || GameData.typeLabel(g)) === activeTypeFilter);
+  const total = lastSearchGames.length;
+  updateResultsCount(shown.length === total
+    ? `${total} result${total !== 1 ? 's' : ''}`
+    : `${shown.length} of ${total} results`);
+  renderGameGrid(grid, shown);
+}
+
+function hideTypeFilter() {
+  lastSearchGames = [];
+  activeTypeFilter = 'All';
+  const bar = document.getElementById('search-type-filter');
+  if (bar) { bar.hidden = true; bar.innerHTML = ''; }
+}
+
 async function runSearch(query) {
   if (query === currentQuery) return;
   currentQuery = query;
@@ -187,6 +255,7 @@ async function runSearch(query) {
   if (!resultsGrid) return;
 
   // Show skeletons
+  hideTypeFilter();
   renderSkeletonGrid(resultsGrid, 12);
   updateResultsCount('Searching…');
 
@@ -206,8 +275,10 @@ async function runSearch(query) {
       return;
     }
 
-    updateResultsCount(`${games.length} result${games.length !== 1 ? 's' : ''}`);
-    renderGameGrid(resultsGrid, games);
+    lastSearchGames  = games;
+    activeTypeFilter = 'All';
+    renderTypeFilter();
+    applyTypeFilter();
   } catch (err) {
     Toast.error('Search failed. Check your connection and try again.');
     renderErrorState(resultsGrid, err.message, () => runSearch(query));
@@ -233,6 +304,7 @@ function clearSearch() {
   const homeContent   = document.getElementById('home-content');
   const searchResults = document.getElementById('search-results');
 
+  hideTypeFilter();
   if (input)         input.value = '';
   if (clearBtn)      clearBtn.classList.remove('visible');
   if (homeContent)   homeContent.classList.remove('hidden');
