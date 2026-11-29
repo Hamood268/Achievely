@@ -326,6 +326,17 @@
   background: rgba(0,212,255,0.06);
 }
 
+/* Store pills that link out to the store page */
+a.meta-pill--link {
+  text-decoration: none;
+  cursor: pointer;
+}
+a.meta-pill--link:hover,
+a.meta-pill--link:focus-visible {
+  border-color: var(--cyan);
+  outline: none;
+}
+
 .meta-pill--genre {
   background: transparent;
   border-color: rgba(0,212,255,0.12);
@@ -1919,6 +1930,11 @@
   border: 1px solid var(--gold-border);
   border-radius: var(--r-pill);
   padding: 2px 9px;
+}
+.game-status-pill--soon {
+  color: var(--cyan);
+  border-color: var(--cyan-border);
+  background: rgba(0,212,255,0.1);
 }
 .game-status-pill--bad { color: var(--red); border-color: var(--red-border); }
 

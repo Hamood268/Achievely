@@ -513,6 +513,18 @@ function heroBackground(game) {
     || '';
 }
 
+/* Not out yet? Future release date, or no date but a pre-release status / "Coming Soon" price. */
+function isComingSoon(game) {
+  if (!game) return false;
+  const raw = String(game.release_date || '').split('T')[0];
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    return raw > new Date().toISOString().slice(0, 10);
+  }
+  if (/^\d{4}$/.test(raw)) return Number(raw) > new Date().getFullYear();
+  if (game.status && /upcoming|announced|coming soon|not yet|unreleased/i.test(game.status)) return true;
+  return typeof game.price === 'string' && /coming soon/i.test(game.price);
+}
+
 function renderHero(game) {
   const wrap = document.getElementById('hero-wrap');
   if (!wrap) return;
@@ -582,8 +594,18 @@ function renderHero(game) {
   const eyebrow = document.createElement('div');
   eyebrow.className = 'game-hero__eyebrow';
   // Genres are shown once, in the metadata strip below — not repeated here.
-  // Anything other than "Released" (Early Access, Beta, Cancelled, Delisted…) gets a flag
-  if (game.status && game.status !== 'Released') {
+  const comingSoon = isComingSoon(game);
+  if (comingSoon) {
+    const soon = document.createElement('span');
+    soon.className = 'game-status-pill game-status-pill--soon';
+    soon.textContent = 'Coming Soon';
+    if (game.release_date) soon.title = `Releases ${fmtDate(game.release_date)}`;
+    eyebrow.appendChild(soon);
+  }
+  // Anything other than "Released" (Early Access, Beta, Cancelled, Delisted…) gets a flag.
+  // A pre-release status would only repeat the Coming Soon pill, so skip it then.
+  if (game.status && game.status !== 'Released'
+      && !(comingSoon && /upcoming|announced|coming soon|not yet|unreleased/i.test(game.status))) {
     const st = document.createElement('span');
     st.className = 'game-status-pill' + (/cancel|delist|offline/i.test(game.status) ? ' game-status-pill--bad' : '');
     st.textContent = game.status;
@@ -739,7 +761,7 @@ function renderMeta(game) {
     section.appendChild(buildMetaGroup('Platforms', game.platforms, PlatformIconClasses, false, platformIconFor));
   }
   if (game.stores && game.stores.length) {
-    section.appendChild(buildMetaGroup('Available On', game.stores, StoreIconClasses, false));
+    section.appendChild(buildMetaGroup('Available On', game.stores, StoreIconClasses, false, undefined, game.storeUrls));
   }
   if (game.genres && game.genres.length) {
     section.appendChild(buildMetaGroup('Genres', game.genres, {}, true));
@@ -832,7 +854,7 @@ function buildTimeToBeat(t) {
   return group;
 }
 
-function buildMetaGroup(label, items, iconClassMap, isGenre, resolveIcon) {
+function buildMetaGroup(label, items, iconClassMap, isGenre, resolveIcon, linkMap) {
   const group = document.createElement('div');
   group.className = 'meta-group';
 
@@ -844,8 +866,16 @@ function buildMetaGroup(label, items, iconClassMap, isGenre, resolveIcon) {
   pills.className = 'meta-pills';
 
   items.forEach(item => {
-    const pill = document.createElement('div');
-    pill.className = 'meta-pill' + (isGenre ? ' meta-pill--genre' : '');
+    // Store pills become real links when we have the store page URL
+    const href = linkMap && linkMap[item];
+    const pill = document.createElement(href ? 'a' : 'div');
+    pill.className = 'meta-pill' + (isGenre ? ' meta-pill--genre' : '') + (href ? ' meta-pill--link' : '');
+    if (href) {
+      pill.href = href;
+      pill.target = '_blank';
+      pill.rel = 'noopener noreferrer';
+      pill.setAttribute('aria-label', `Open ${item} store page (opens in a new tab)`);
+    }
 
     if (!isGenre) {
       const svgMarkup = iconClassMap[item] || (resolveIcon && resolveIcon(item)) || PILL_SVGS.generic;
@@ -961,7 +991,12 @@ function renderPrice(game) {
   const slot = document.getElementById('price-pill-slot');
   if (!slot) return;
 
-  const price = game.price;
+  let price = game.price;
+  if (typeof price === 'string') {
+    const t = price.trim();
+    if (!t || /coming soon/i.test(t)) return;   // the Coming Soon pill covers this
+    price = { current: t };
+  }
   if (!price) return;
 
   const current  = (price.current  || '').trim();
