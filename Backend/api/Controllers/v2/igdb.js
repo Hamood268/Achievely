@@ -29,7 +29,7 @@ const DISCOVERY_OVERFETCH = 3;
 
 const CARD_FIELDS = [
   'name', 'slug', 'first_release_date', 'total_rating', 'total_rating_count', 'hypes',
-  'cover.image_id', 'genres.name', 'platforms.name',
+  'cover.image_id', 'genres.name', 'platforms.name', 'game_type.type',
   'external_games.uid', 'external_games.external_game_source', 'external_games.url',
 ].join(',');
 

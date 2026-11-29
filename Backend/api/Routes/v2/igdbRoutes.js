@@ -16,7 +16,10 @@ async function cached(key, ttl, fn) {
     if (hit) return typeof hit === 'string' ? JSON.parse(hit) : hit;
   } catch { /* cache failure shouldn't break the request */ }
   const data = await fn();
-  try { await redis.set(key, JSON.stringify(data), { ex: ttl }); } catch { /* ignore */ }
+  const empty = data == null || (Array.isArray(data) && data.length === 0);
+  if (!empty) {
+    try { await redis.set(key, JSON.stringify(data), { ex: ttl }); } catch { /* ignore */ }
+  }
   return data;
 }
 
@@ -35,17 +38,13 @@ const wrap = (fn) => async (req, res) => {
 router.get('/search', wrap((req) => {
   const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
   if (!q) return [];
-  return searchGames(q);
-//   return cached(`igdb:search:${q.toLowerCase()}`, HOUR, () => searchGames(q));
+  return cached(`igdb:search:v2:${q.toLowerCase()}`, HOUR, () => searchGames(q));
 }));
 
-router.get('/recent', wrap(() => recentlyReleased()));
-// router.get('/recent', wrap(() => cached('igdb:recent', 30 * MIN, () => recentlyReleased())));
-router.get('/upcoming', wrap(() => upcoming()));
-// router.get('/upcoming', wrap(() => cached('igdb:upcoming', 30 * MIN, () => upcoming())));
+router.get('/recent', wrap(() => cached('igdb:recent', 30 * MIN, () => recentlyReleased())));
+router.get('/upcoming', wrap(() => cached('igdb:upcoming', 30 * MIN, () => upcoming())));
 
-router.get('/trending', wrap(() => trending()));
-// router.get('/trending', wrap(() => cached('igdb:trending', 3 * HOUR, () => trending())));
+router.get('/trending', wrap(() => cached('igdb:trending', 3 * HOUR, () => trending())));
 
 router.get('/calendar', wrap((req) => {
   const year = Number(req.query.year);
@@ -79,13 +78,14 @@ router.post('/steam/covers', wrap(async (req) => {
 
   if (missing.length) {
     const fresh = await getCoversBySteamAppIds(missing);
-    for (const [id, val] of Object.entries(fresh)) {
+    for (const id of missing) if (!(id in fresh)) fresh[id] = null;
+    await Promise.all(Object.entries(fresh).map(async ([id, val]) => {
       result[id] = val;
       try {
         await redis.set(`igdb:steamcover:${id}`, JSON.stringify(val ?? { none: true }),
           { ex: val ? 7 * DAY : 1 * DAY });
       } catch { /* ignore */ }
-    }
+    }));
   }
   return result;
 }));
@@ -105,15 +105,15 @@ router.get('/steam/:appid/dlc', wrap((req) => {
 router.get('/steam/:appid', wrap((req) => {
   const appId = Number(req.params.appid);
   if (!Number.isInteger(appId) || appId <= 0) throw new BadRequest('Invalid Steam appid');
-  return getGameBySteamAppId(appId);
-//   cached(`igdb:steam:${req.params.appid}`, DAY, () => getGameBySteamAppId(req.params.appid))));
+  return cached(`igdb:steam:v2:${appId}`, DAY, () => getGameBySteamAppId(appId));
 }));
 
 router.get('/games/:id/dlc', wrap((req) =>
   getDLCs({ igdbId: toId(req.params.id), ...dlcPaging(req) })));
 
-router.get('/games/:id', wrap((req) =>
-  getGame(req.params.id)));
-//   cached(`igdb:game:${req.params.id}`, DAY, () => getGame(req.params.id))));
+router.get('/games/:id', wrap((req) => {
+  const id = toId(req.params.id);
+  return cached(`igdb:game:v2:${id}`, DAY, () => getGame(id));
+}));
 
 module.exports = router;
